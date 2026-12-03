@@ -175,6 +175,31 @@ def test_handoff_sends_the_batch_and_skips_the_fallback(env, alice, tmp_path):
     assert len(env.items(name)) == 1   # stays open until the reply shows up in Slack (or an ack)
 
 
+RESOLVE_RECEIVER = textwrap.dedent("""
+    import json, sys
+    with open(sys.argv[1], "w") as f:
+        f.write(sys.stdin.read())
+    print("delivered to demo-session")
+""")
+
+
+def test_handoff_batch_says_how_to_resolve(env, alice, tmp_path):
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "hold this one", user=alice)
+    env.wait_items(name)
+    (tmp_path / "recv.py").write_text(RESOLVE_RECEIVER)
+    out = tmp_path / "batch.json"
+    cmd = f'"{sys.executable}" "{tmp_path / "recv.py"}" "{out}"'
+    r = env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff", cmd, timeout=60)
+    assert r.returncode == 0, r.stderr
+    batch = json.loads(out.read_text())
+    seq = batch["items"][0]["seq"]
+    assert f"doorbell ack {seq} --name {name} --outcome" in batch["resolve"]
+    assert "escalated" in batch["resolve"]
+    assert list(batch)[:4] == ["doorbell", "agent", "resolve", "items"]
+
+
 def test_failed_handoff_runs_the_fallback(env, alice, tmp_path):
     dm = env.mock.add_dm(alice)
     name = env.register({"dms": "all"})
