@@ -6,8 +6,9 @@ claims the queue, handles it and exits. Any agent CLI with a non-interactive mod
 `claude -p`, `codex exec`, `gemini -p`, or your own script.
 
 With --handoff, each new batch is first handed to another command as JSON on stdin, for example
-a live agent session reached through Watchyard (`wy peers send tag:<tag> --one --stdin`). A
-handed-off batch stays claimed: it's resolved when the owner's reply shows up in Slack (or the
+a live agent session reached through Watchyard (`wy peers send tag:<tag> --one --stdin`). The JSON
+carries a "resolve" note with the exact `doorbell ack` command, because that session never loaded the
+agent folder's AGENTS.md. A handed-off batch stays claimed: it's resolved when the owner's reply shows up in Slack (or the
 agent runs `doorbell ack`), or comes back after its lease and is handed off again. When the handoff
 fails (nobody holds the tag, the message is refused, ...), the command after -- runs instead.
 `wy peers send` only works from inside a Claude Code session (outside one it exits 4,
@@ -60,6 +61,18 @@ def ensure_registered(name, folder):
             time.sleep(3)
 
 
+def resolve_note(name, seqs):
+    """How to resolve a handed-off batch. A session that receives it (a live session reached through
+    Watchyard, say) never loaded the agent folder's AGENTS.md, so the batch itself carries the rule
+    and the exact command."""
+    return (f"Resolve every item, or it is handed off again after its lease and ends up stuck. "
+            f"A reply in its thread through the Slack MCP resolves it; otherwise run "
+            f"`doorbell ack {' '.join(str(s) for s in seqs)} --name {name} "
+            f"--outcome replied|drafted|reacted|ignored|escalated|handled --note \"...\"` "
+            f"on the machine that runs Doorbell (one or more seqs). "
+            f"To hold an item for the owner, ack it with --outcome escalated.")
+
+
 def hand_off(name, handoff, folder, env, timeout, ok):
     """Claim only the new items and pipe them to the handoff command.
     Returns "handed", "empty" (nothing new) or "failed"."""
@@ -71,7 +84,8 @@ def hand_off(name, handoff, folder, env, timeout, ok):
     if not items:
         return "empty"
     seqs = [it["seq"] for it in items]
-    payload = json.dumps({"doorbell": 1, "agent": name, "items": items}, ensure_ascii=False)
+    payload = json.dumps({"doorbell": 1, "agent": name, "resolve": resolve_note(name, seqs), "items": items},
+                         ensure_ascii=False)
     try:
         r = subprocess.run(handoff, shell=True, cwd=folder, env=env, input=payload, text=True,
                            encoding="utf-8", capture_output=True, timeout=min(timeout, 120))
