@@ -479,8 +479,11 @@ doorbell dispatch --name main --dir ~/doorbell-agents/main \
 ```
 
 - `--handoff` is any shell command. It gets the batch as JSON on stdin
-  (`{"doorbell": 1, "agent": ..., "items": [...]}`, the same items as `doorbell inbox`, with
-  message text and context). The example uses [Watchyard](https://github.com/mraj602/watchyard)
+  (`{"doorbell": 1, "agent": ..., "resolve": "...", "items": [...]}`, the same items as
+  `doorbell inbox`, with message text and context). `resolve` tells the receiving session that it
+  must resolve every item and gives the exact `doorbell ack <seqs> --name <agent> --outcome ...`
+  command: that session never loads the agent folder's AGENTS.md. To hold an item for the owner,
+  ack it with `--outcome escalated`. The example uses [Watchyard](https://github.com/mraj602/watchyard)
   peers: the session that ran `wy peers tag add slack-orchestrator` receives it.
 - Exit codes in `--handoff-ok` (default `0,8`: delivered, or queued for an offline machine)
   mean handed off. Any other exit code (for example nobody holds the tag) runs the command

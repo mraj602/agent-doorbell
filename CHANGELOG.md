@@ -6,6 +6,14 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A batch handed off with `dispatch --handoff` now carries a `resolve` note with the rule and the
+  exact `doorbell ack <seqs> --name <agent> --outcome ...` command. The receiving session (a live
+  session reached through Watchyard, say) never loads the agent folder's AGENTS.md, so it didn't
+  know it had to resolve every item, and items it held for the owner were handed off again and
+  again until they went `stuck`.
+
 ## [0.4.3] - 2026-11-23
 
 ### Changed
