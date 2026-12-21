@@ -15,8 +15,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ### Changed
 
+- `doorbell register` with no subscription file keeps the agent's current subscription instead of
+  resetting it to the defaults.
 - Docs and the `handle` and `listen` skills now say to pin the session that receives handoffs
   (Ctrl+T in `claude agents`), because Claude Code retires idle background sessions.
+
 ### Fixed
 
 - A batch handed off with `dispatch --handoff` now carries a `resolve` note with the rule and the
@@ -24,6 +27,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   session reached through Watchyard, say) never loads the agent folder's AGENTS.md, so it didn't
   know it had to resolve every item, and items it held for the owner were handed off again and
   again until they went `stuck`.
+- `doorbell sub add|remove|set` now also updates the subscription file the agent registered with,
+  so the next `register` no longer undoes it.
 
 ## [0.4.3] - 2026-11-23
 

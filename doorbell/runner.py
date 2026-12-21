@@ -28,7 +28,7 @@ import sys
 import time
 from datetime import datetime
 
-from . import cli
+from . import cli, folder as agent_folder
 
 MAX_BACKOFF = 1800
 
@@ -48,15 +48,15 @@ def open_seqs(name):
 def ensure_registered(name, folder):
     """Agents register themselves, but a dispatcher can start before the agent ever ran. Then
     register it from the folder's sub.yaml so `wait` has an agent to wait for."""
-    import yaml
     while True:
         try:
             if any(a["name"] == name for a in cli.call("status").get("agents", [])):
                 return
             sub_file = os.path.join(folder, "sub.yaml")
-            sub = yaml.safe_load(open(sub_file)) if os.path.exists(sub_file) else {}
-            cli.call("register", name=name, sub=sub or {})
-            log(f"registered agent {name!r} from {sub_file if sub else 'defaults'}")
+            found = os.path.exists(sub_file)
+            sub = agent_folder.load_sub(sub_file) if found else {}
+            cli.call("register", name=name, sub=sub, sub_file=sub_file if found else None)
+            log(f"registered agent {name!r} from {sub_file if found else 'defaults'}")
             return
         except cli.DaemonDown:
             time.sleep(3)

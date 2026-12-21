@@ -113,11 +113,15 @@ def pick_identity(d, ident):
 
 async def op_register(d, req):
     ident = pick_identity(d, req.get("identity"))
-    sub = req.get("sub") or {}
+    a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
+    sub = req.get("sub")
+    if sub is None:   # no subscription file: keep what the agent already listens to
+        sub = json.loads(a["sub_json"] or "{}") if a else {}
     await validate_sub(d, ident, sub)
     cfg, now = d.cfg, time.time()
     fields = {
         "identity": ident, "sub_json": json.dumps(sub),
+        "sub_file": req.get("sub_file") or (a["sub_file"] if a else None),
         "resume_policy": req.get("resume") or "checkpoint",
         "idle_ttl": float(req.get("idle_ttl") or cfg["idle_ttl"]),
         "max_catchup": float(req.get("max_catchup") or cfg["max_catchup"]),
@@ -125,7 +129,7 @@ async def op_register(d, req):
     }
     if fields["resume_policy"] not in ("checkpoint", "now"):
         raise ValueError("resume must be checkpoint | now")
-    a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
+    a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])   # again: validation awaited
     if a:
         sets = ", ".join(f"{k}=?" for k in fields)
         d.db.execute(f"UPDATE agents SET {sets}, last_seen=? WHERE id=?", (*fields.values(), now, a["id"]))
@@ -182,7 +186,7 @@ async def op_sub(d, req):
                          (store.ts_now(), a["identity"], ch))
     store.audit(d.db, "sub_change", a["name"], key=key, action=action, values=values, why=req.get("why"))
     d.notify_desktop(f"{a['name']}: {action} {key} {values} — {req.get('why') or 'no reason given'}")
-    return {"sub": sub}
+    return {"sub": sub, "sub_file": a["sub_file"]}
 
 
 def open_counts(d, agent_id):

@@ -244,3 +244,50 @@ def test_ack_by_name_cannot_resolve_another_agents_item(env, alice):
     assert env.call("ack", name=a, seqs=[item_b["seq"]])["acked"] == []
     assert [i["seq"] for i in env.items(b)] == [item_b["seq"]]
     assert env.call("ack", name=b, seqs=[item_b["seq"]])["acked"] == [item_b["seq"]]
+
+
+def test_sub_change_is_written_to_sub_yaml_and_survives_register(env, alice, bob, tmp_path):
+    ch = env.mock.add_channel("persist")
+    sub = tmp_path / "sub.yaml"
+    sub.write_text("# who to listen to\ndms: none          # all | followed | none\nusers:\n  - " + alice +
+                   "\nchannels: []\n")
+    (tmp_path / ".doorbell-agent").write_text("persist-agent\n")
+    env.cli("register", cwd=tmp_path)
+    # from anywhere: the daemon remembers which file the agent registered with
+    res = json.loads(env.cli("sub", "add", "users", bob, "--name", "persist-agent").stdout)
+    assert res["saved"] == str(sub.resolve()) or res["saved"] == str(sub)
+    env.cli("sub", "add", "channels", ch, cwd=tmp_path)
+    env.cli("sub", "set", "group_dms", "true", cwd=tmp_path)
+    text = sub.read_text()
+    assert text.startswith("# who to listen to\n") and "# all | followed | none" in text
+    assert yaml.safe_load(text) == {"dms": "none", "users": [alice, bob], "channels": [ch], "group_dms": True}
+    env.cli("register", cwd=tmp_path)
+    assert env.agent("persist-agent")["sub"] == yaml.safe_load(text)
+    # without a subscription file, register leaves the subscription alone
+    env.cli("register", "--name", "persist-agent")
+    assert env.agent("persist-agent")["sub"]["users"] == [alice, bob]
+
+
+@pytest.mark.parametrize("text", [
+    "users: []\n", "users:   # who\n- U1\n- U2\ndms: all\n", "dms: all", "{dms: all, users: [U1]}\n",
+    "users: [\n  U1,\n  U2\n]\ndms: all\n", "users: []  # e.g. [\"@alex\"]\n", ""])
+def test_save_sub_keeps_the_other_keys(tmp_path, text):
+    from doorbell import folder
+    path = tmp_path / "sub.yaml"
+    path.write_text(text)
+    folder.save_sub(str(path), {"users": ["@a b", "U: #x"]}, "users")
+    assert yaml.safe_load(path.read_text()) == {**(yaml.safe_load(text) or {}), "users": ["@a b", "U: #x"]}
+
+
+def test_save_sub_keeps_template_comments_and_only_writes_yaml(tmp_path):
+    from doorbell import folder
+    from doorbell.agentkit import template
+    path = tmp_path / "sub.yaml"
+    path.write_text(template("sub.yaml"))
+    folder.save_sub(str(path), {"users": ["@alex"]}, "users")
+    assert path.read_text() == template("sub.yaml").replace("users: []", "users: ['@alex']")
+    other = tmp_path / "shellrc"
+    other.write_text("")
+    with pytest.raises(ValueError, match="only a .yaml file"):
+        folder.save_sub(str(other), {"allow_bots": ["B1"]}, "allow_bots")
+    assert other.read_text() == ""

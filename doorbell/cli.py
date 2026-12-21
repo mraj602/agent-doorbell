@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, config
+from . import __version__, config, folder
 
 
 class DaemonDown(Exception):
@@ -339,15 +339,15 @@ def run(args):
         return logout(args)
     if c == "register":
         path = args.sub or ("sub.yaml" if Path("sub.yaml").exists() else None)
-        sub = yaml.safe_load(open(path)) if path else {}
-        return out(call("register", name=agent_name(args), identity=args.identity, sub=sub, resume=args.resume,
+        sub = folder.load_sub(path) if path else None
+        return out(call("register", name=agent_name(args), identity=args.identity, sub=sub,
+                        sub_file=os.path.abspath(path) if path else None, resume=args.resume,
                         idle_ttl=args.idle_ttl, max_catchup=args.max_catchup,
                         on_manual_reply=args.on_manual_reply))
     if c == "deregister":
         return out(call("deregister", name=agent_name(args)))
     if c == "sub":
-        return out(call("sub", name=agent_name(args), action=args.action, key=args.key, values=args.values,
-                        why=args.why))
+        return out(sub_cmd(args))
     if c == "wait":
         print(json.dumps(wait(agent_name(args))))
         return
@@ -378,6 +378,23 @@ def run(args):
     if c == "request-send":
         return out(call("request_send", name=agent_name(args), why=args.why))
     return run_owner(args)
+
+
+def sub_cmd(args):
+    """Change the subscription in the daemon, then in the file `register` reads it from."""
+    res = call("sub", name=agent_name(args), action=args.action, key=args.key, values=args.values,
+               why=args.why)
+    path = res.pop("sub_file", None)
+    if path and os.path.exists(path):
+        try:
+            folder.save_sub(path, res["sub"], args.key)
+            res["saved"] = path
+        except (OSError, ValueError, TypeError, yaml.YAMLError) as e:
+            res["warning"] = f"changed, but {path} was not updated ({e}); the next `register` resets it"
+    else:
+        res["warning"] = ("changed, but there is no subscription file on record to update; run "
+                          "`doorbell register` in the agent folder once, or the next `register` may reset it")
+    return res
 
 
 def config_cmd(args):
