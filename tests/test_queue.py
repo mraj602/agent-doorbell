@@ -1,5 +1,6 @@
 """The agent-facing protocol: register, wait, inbox --claim, ack, observed acks, leases."""
 import json
+import os
 import time
 
 import pytest
@@ -328,3 +329,17 @@ def test_register_rejects_a_bad_saved_option(env, tmp_path):
     (tmp_path / "register.yaml").write_text("sub: {}\n")
     r = env.cli("register", cwd=tmp_path, check=False)
     assert r.returncode != 0 and "expected only the keys" in r.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows stops the process without a signal")
+def test_sigterm_stops_the_daemon_cleanly_with_a_waiter_connected(make_env):
+    e = make_env()
+    e.add_identity()
+    name = e.register({"dms": "all"})
+    w = e.popen("wait", "--name", name)
+    until(lambda: e.agent(name)["waiters"] == 1, what="waiter connected")
+    e.proc.terminate()
+    assert e.proc.wait(30) == 0
+    assert not e.endpoint.exists()
+    w.kill()
+    w.communicate()

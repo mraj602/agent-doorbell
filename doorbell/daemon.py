@@ -891,8 +891,24 @@ class Daemon:
         write_private(config.ENDPOINT, json.dumps(
             {"port": srv.sockets[0].getsockname()[1], "key": self.key, "pid": os.getpid()}))
         store.audit(self.db, "daemon_start", pid=os.getpid())
-        async with srv:
-            await asyncio.gather(srv.serve_forever(), self.poll_loop(), self.lifecycle_loop())
+        # SIGTERM (how a service manager stops the daemon) sets an event that the loop sees between
+        # steps. Raising from the signal handler instead could hit anywhere inside asyncio, and the
+        # daemon then didn't exit.
+        stop = asyncio.Event()
+        try:
+            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
+        except NotImplementedError:   # Windows: stopping the process ends it at once
+            pass
+        tasks = [asyncio.ensure_future(t) for t in
+                 (srv.serve_forever(), self.poll_loop(), self.lifecycle_loop(), stop.wait())]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for t in done:
+                t.result()
+        finally:
+            for t in tasks:
+                t.cancel()
+            srv.close()   # no wait_closed(): open `wait` connections are cancelled with their tasks
 
 
 def write_private(path, text):
@@ -915,18 +931,13 @@ def already_running():
         return False
 
 
-def _exit_on_sigterm(signum, frame):
-    raise SystemExit(0)
-
-
 def main():
     if already_running():
         # Exit 0: a service manager must not restart a second copy over and over.
         print(f"doorbelld is already running ({config.ENDPOINT})", file=sys.stderr)
         raise SystemExit(0)
-    # Service managers stop the daemon with SIGTERM; turn it into a normal exit so the endpoint
-    # file is removed and clients don't try a stale port.
-    signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    # A normal exit (see serve() for SIGTERM) removes the endpoint file, so clients don't try a
+    # stale port.
     try:
         asyncio.run(Daemon().serve())
     finally:

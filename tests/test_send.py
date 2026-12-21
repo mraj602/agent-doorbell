@@ -227,8 +227,7 @@ def test_passwd_keeps_grants_and_restart_locks(make_env):
     e.call("passwd", old_password=PW, password="new password 2")
     assert "wrong password" in err(e.call, "unlock", password=PW)
     # Restart: the token is only in memory, so Doorbell comes back locked.
-    e.proc.terminate()
-    e.proc.wait(30)
+    e.stop_daemon()
     e.start()
     assert e.call("status")["sending"][e.me] == {"unlocked": False, "granted": [name]}
     u = e.mock.add_user("ria")

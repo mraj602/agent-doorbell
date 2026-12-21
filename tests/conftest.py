@@ -30,7 +30,14 @@ FAST = {"poll_tick": 0.2, "cadence_hot": 0.2, "cadence_warm": 0.2, "cadence_cold
         "lease": 1.5, "max_attempts": 2, "notify": False}
 
 
-def until(fn, timeout=15, what="condition", step=0.1):
+def clock_past(ts):
+    """Wait until the system clock has moved past `ts`. Windows before Python 3.13 has a ~16 ms
+    clock, so two things done in a row can get the same timestamp."""
+    while time.time() <= float(ts):
+        time.sleep(0.001)
+
+
+def until(fn, timeout=30, what="condition", step=0.1):
     end = time.time() + timeout
     last = None
     while time.time() < end:
@@ -70,7 +77,7 @@ class Env:
         (self.home / "config.yaml").write_text(yaml.safe_dump(self.config))
         self.proc = subprocess.Popen([sys.executable, "-m", "doorbell", "daemon"], env=self.env, cwd=self.home,
                                      stdout=open(self.home / "daemon.log", "a"), stderr=subprocess.STDOUT)
-        until(lambda: self.endpoint.exists() and self.call("status"), 15, "daemon endpoint")
+        until(lambda: self.endpoint.exists() and self.call("status"), 30, "daemon endpoint")
         return self
 
     def stop_daemon(self):
@@ -78,9 +85,11 @@ class Env:
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
-                self.proc.wait(10)
+                self.proc.wait(30)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                self.proc.wait()
+                raise AssertionError("the daemon did not stop within 30 s of SIGTERM")
         self.endpoint.unlink(missing_ok=True)
 
     def stop(self):
@@ -123,9 +132,9 @@ class Env:
         name = name or f"agent-{uuid.uuid4().hex[:6]}"
         res = self.call("register", name=name, sub=sub or {}, **kw)
         self.agents.append(name)
-        # Windows before Python 3.13 has a ~16 ms clock: a message posted right away could get
-        # the very timestamp of the registration and count as older than the agent.
-        time.sleep(0.04 if os.name == "nt" else 0)
+        # A message posted right away must get a later timestamp than the registration, or it
+        # counts as older than the agent.
+        clock_past(res["agent"]["floor_ts"])
         return name
 
     def deregister_all(self):
@@ -136,19 +145,19 @@ class Env:
     def items(self, name, claim=False):
         return self.call("inbox", name=name, claim=claim)["items"]
 
-    def wait_items(self, name, n=1, timeout=15, claim=False):
+    def wait_items(self, name, n=1, timeout=30, claim=False):
         until(lambda: len(self.items(name)) >= n, timeout, f"{n} item(s) for {name}")
         return self.items(name, claim=claim)
 
     def agent(self, name):
         return next((a for a in self.call("status")["agents"] if a["name"] == name), None)
 
-    def wait_stored(self, channel, ts, timeout=15):
+    def wait_stored(self, channel, ts, timeout=30):
         """The daemon has fetched this message (it is in the messages table)."""
         until(lambda: self.db().execute("SELECT 1 FROM messages WHERE channel=? AND ts=?", (channel, ts))
               .fetchone(), timeout, f"message {ts} stored")
 
-    def settle(self, channel, timeout=15):
+    def settle(self, channel, timeout=30):
         """Wait for two more polls of a conversation, so anything posted before now has been routed."""
         t = time.time()
         until(lambda: self.mock.count("conversations.history", channel, since=t) >= 2, timeout,
