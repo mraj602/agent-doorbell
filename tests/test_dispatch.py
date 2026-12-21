@@ -390,3 +390,38 @@ def test_stuck_items_can_be_listed_requeued_and_closed(env, alice):
     env.mock.post(dm, "answered it myself", user=env.me)
     until(lambda: env.call("status")["stuck"] == [], what="owner reply closes it")
     assert env.cli("requeue", check=False).returncode != 0
+
+
+def test_unreachable_handoff_without_fallback_does_not_use_up_attempts(env, alice, tmp_path):
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "during an outage", user=alice)
+    env.wait_items(name)
+    cmd, _ = receiver(tmp_path, code=7)
+    for _ in range(3):   # more than max_attempts
+        r = env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff", cmd, check=False)
+        assert r.returncode == 1 and "stays queued" in r.stdout
+        [item] = env.items(name)
+        assert item["state"] == "pending" and item["attempt"] == 0
+    # a code outside --handoff-retry keeps the claim and its lease
+    env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff", cmd,
+            "--handoff-retry", "3", check=False)
+    assert "stuck" not in env.agent(name)["items"]
+    assert env.items(name)[0]["attempt"] == 1
+
+
+def test_unreachable_handoff_is_retried_with_a_growing_pause(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "wait", lambda name, new_only=False: {"pending": 1, "unresolved": 0})
+    monkeypatch.setattr(runner, "ensure_registered", lambda name, folder: None)
+    monkeypatch.setattr(runner, "hand_off", lambda *a: ("unreachable", [1]))
+    monkeypatch.setattr(runner, "release", lambda name, seqs: True)
+    sleeps = []
+
+    def sleep(s):
+        sleeps.append(s)
+        if len(sleeps) == 6:
+            raise Stop
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+    with pytest.raises(Stop):
+        runner.dispatch("a", [], str(tmp_path), 10, handoff="x")
+    assert sleeps == [30, 60, 120, 240, 300, 300]

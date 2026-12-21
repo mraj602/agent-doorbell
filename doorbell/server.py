@@ -331,6 +331,19 @@ async def op_ack(d, req):
     return {"acked": done}
 
 
+async def op_release(d, req):
+    """A dispatcher gives back a batch nothing received: claimed items return to pending and the
+    claim is not counted as an attempt."""
+    a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
+    seqs = req.get("seqs") or []
+    if not a or not seqs:
+        return {"released": 0}
+    n = d.db.execute("UPDATE items SET state='pending', attempts=max(attempts-1, 0), lease_until=NULL, updated_at=? "
+                     "WHERE agent_id=? AND state='claimed' AND seq IN (%s)" % ",".join("?" * len(seqs)),
+                     (time.time(), a["id"], *seqs)).rowcount
+    return {"released": n}
+
+
 async def op_unresolved(d, req):
     a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
     if not a:
@@ -528,5 +541,5 @@ async def op_retry(d, req):
 
 OPS = {"identity_add": op_identity_add, "register": op_register, "deregister": op_deregister,
        "sub": op_sub, "inbox": op_inbox, "ack": op_ack, "unresolved": op_unresolved,
-       "status": op_status, "doctor": op_doctor, "log": op_log, "retry": op_retry, "stuck": op_stuck, "handoff_report": op_handoff_report, "socket": op_socket,
+       "status": op_status, "doctor": op_doctor, "log": op_log, "retry": op_retry, "stuck": op_stuck, "release": op_release, "handoff_report": op_handoff_report, "socket": op_socket,
        **sending.OPS}

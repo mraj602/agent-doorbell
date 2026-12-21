@@ -46,6 +46,9 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - Re-queuing a stuck item wakes a waiting agent at once.
 - Items that become `stuck` are reported in one notification per agent, written to the daemon's
   log and audit trail (`doorbell log`), and `status` names their agent.
+- A temporary handoff outage no longer ends in `stuck` items: without a fallback command, an exit
+  code in `--handoff-retry` (default `3,4,7,9`) returns the batch to the queue without counting an
+  attempt, and the handoff is tried again after 30 s, doubling to 5 minutes.
 
 ## [0.4.3] - 2026-11-23
 

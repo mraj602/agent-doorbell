@@ -203,6 +203,10 @@ def build_parser():
                          "needs `wy peers trust doorbell` (Watchyard 1.3.0+); otherwise it exits 4")
     ds.add_argument("--handoff-ok", default="0,8", metavar="CODES",
                     help="exit codes of --handoff that mean handed off (default 0,8)")
+    ds.add_argument("--handoff-retry", default="3,4,7,9", metavar="CODES",
+                    help="exit codes of --handoff that mean nothing received the batch: with no command after "
+                         "--, the items stay queued and are tried again without counting an attempt "
+                         "(default 3,4,7,9, the `wy peers send` ones)")
     ds.add_argument("--ack-on-handoff", action="store_true",
                     help="when --handoff exits 0, hold the batch: it isn't handed off again or marked stuck, "
                          "and stays in `doorbell status` until the owner replies or it is acked")
@@ -331,10 +335,11 @@ def run(args):
         return init_agent(args.dir, name=args.name, owner=args.owner, force=args.force)
     if c == "dispatch":
         from .runner import dispatch
-        ok = {int(c) for c in args.handoff_ok.split(",") if c.strip()}
+        ok, retry = ({int(c) for c in codes.split(",") if c.strip()}
+                     for codes in (args.handoff_ok, args.handoff_retry))
         return dispatch(agent_name_in(args.dir, args), strip_dashes(args.command), args.dir,
                         args.timeout, args.once, handoff=args.handoff, handoff_ok=ok,
-                        ack_on_handoff=args.ack_on_handoff)
+                        ack_on_handoff=args.ack_on_handoff, handoff_retry=retry)
     if c == "service":
         from .service import service
         return service(args.action, args.dispatch, args.dir, strip_dashes(args.command),
