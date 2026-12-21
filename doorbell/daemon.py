@@ -606,7 +606,7 @@ class Daemon:
         by_agent = m.get("app_id") in self.cfg["agent_app_ids"] or self.sent_by_doorbell(identity, ch, m)
         key = self.thread_key(m)
         rows = self.q("SELECT i.*, a.on_manual_reply, a.name FROM items i JOIN agents a ON a.id=i.agent_id "
-                      "WHERE a.identity=? AND i.channel=? AND i.state IN ('pending','claimed','held') "
+                      "WHERE a.identity=? AND i.channel=? AND i.state IN ('pending','claimed','held','stuck') "
                       "AND i.last_ts < ?",
                       identity, ch, m["ts"])
         for it in rows:
@@ -617,7 +617,7 @@ class Daemon:
                 continue
             if by_agent:
                 self.resolve(it["seq"], "replied", "observed: sent through an agent app")
-            elif it["on_manual_reply"] == "defer" or it["state"] == "held":   # held: waits for this reply
+            elif it["on_manual_reply"] == "defer" or it["state"] in ("held", "stuck"):   # waiting on the owner
                 self.resolve(it["seq"], "owner_replied", "observed: typed by owner")
 
     def hold(self, seq, note=None):
@@ -678,16 +678,23 @@ class Daemon:
     def lifecycle(self):
         now = time.time()
         cfg = self.cfg
+        stuck = {}   # agent name -> seqs that just became stuck
         for it in self.q("SELECT i.*, a.name FROM items i JOIN agents a ON a.id=i.agent_id "
                          "WHERE i.state='claimed' AND i.lease_until < ?", now):
             if it["attempts"] >= cfg["max_attempts"]:
                 self.db.execute("UPDATE items SET state='stuck', updated_at=? WHERE seq=?", (now, it["seq"]))
-                self.notify_desktop(f"{it['name']}: item {it['seq']} stuck after {it['attempts']} attempts")
+                store.audit(self.db, "stuck", it["name"], seq=it["seq"], attempts=it["attempts"])
+                stuck.setdefault(it["name"], []).append(it["seq"])
             else:
                 self.db.execute("UPDATE items SET state='pending', lease_until=NULL, updated_at=? WHERE seq=?",
                                 (now, it["seq"]))
                 store.audit(self.db, "redeliver", it["name"], seq=it["seq"], attempt=it["attempts"] + 1)
                 self.wake(it["agent_id"])
+        for name, seqs in stuck.items():
+            msg = (f"{name}: item(s) {', '.join(map(str, seqs))} stuck (not resolved after "
+                   f"{cfg['max_attempts']} attempts). See: doorbell stuck")
+            print(f"doorbelld: {msg}", file=sys.stderr, flush=True)
+            self.notify_desktop(msg)
         for a in self.q("SELECT * FROM agents"):
             waiting = self.waiters.get(a["id"], 0) > 0
             if a["status"] in LIVE:

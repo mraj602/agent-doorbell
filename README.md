@@ -152,7 +152,7 @@ Or let Doorbell hold the send policy: give the agent only `Bash(doorbell *)`; it
 | For | Commands |
 |---|---|
 | Setup | `login`, `logout`, `service install` / `uninstall`, `init-agent`, `identity add` (hand-made token), `socket` (Socket Mode), `config` |
-| Checking | `status`, `doctor`, `log`, `retry` (re-queue stuck items) |
+| Checking | `status`, `doctor`, `log`, `stuck` (list unresolved items), `requeue` (deliver them again) |
 | Agents | `register`, `deregister`, `sub`, `wait`, `inbox --claim`, `ack`, `dispatch` (headless runner, optional `--handoff`) |
 | Agents replying through Doorbell | `draft`, `send`, `react`, `request-send`, `drafts` |
 | Owner, in a terminal | `review` (approve, edit or reject drafts; or `approve` / `reject` one), `grant`, `revoke`, `unlock`, `lock`, `passwd`, `sender` |

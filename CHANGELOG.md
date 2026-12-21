@@ -17,6 +17,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   `doorbell status`, and end when the owner replies in Slack or with a later `doorbell ack`.
 - `doorbell dispatch --ack-on-handoff` (also on `service install`) holds each batch whose handoff
   command exits 0, so it is not handed off again.
+- `doorbell stuck` lists stuck items with a link to each, and `doorbell requeue <seq>...|--all`
+  (the same as `retry`) delivers them again.
 
 ### Changed
 
@@ -39,6 +41,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   An explicit flag wins.
 - The `handoff` health shown by `doorbell status` is stored in the database, so a daemon restart
   no longer loses it.
+- A `stuck` item can now be closed: by `doorbell ack`, or by your own reply in Slack. Before, it
+  stayed stuck forever.
+- Re-queuing a stuck item wakes a waiting agent at once.
+- Items that become `stuck` are reported in one notification per agent, written to the daemon's
+  log and audit trail (`doorbell log`), and `status` names their agent.
 
 ## [0.4.3] - 2026-11-23
 

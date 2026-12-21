@@ -237,8 +237,10 @@ def build_parser():
     sp.add_parser("doctor", help="check the token, scopes and agent app IDs")
     sp.add_parser("log", help="audit trail").add_argument("--since", type=float, default=86400,
                                                          help="seconds back (default 1 day)")
-    rt = sp.add_parser("retry", help="re-queue stuck items")
-    rt.add_argument("seqs", nargs="+", type=int)
+    sp.add_parser("stuck", help="list the items no agent resolved (close one with `ack`, or `requeue` it)")
+    rt = sp.add_parser("requeue", aliases=["retry"], help="re-queue stuck (or held) items")
+    rt.add_argument("seqs", nargs="*", type=int)
+    rt.add_argument("--all", action="store_true", help="every stuck item")
 
     # ---- sending (optional): agents
     def text_args(x):
@@ -370,8 +372,12 @@ def run(args):
         return out(call("doctor"))
     if c == "log":
         return out(call("log", since=args.since))
-    if c == "retry":
-        return out(call("retry", seqs=args.seqs))
+    if c == "stuck":
+        return out(call("stuck"))
+    if c in ("retry", "requeue"):
+        if bool(args.seqs) == args.all:
+            raise SystemExit("error: give item numbers, or --all")
+        return out(call("retry", seqs=args.seqs, all=args.all))
     if c in ("draft", "send"):
         return out(call(c, name=agent_name(args), seq=args.seq, text=read_text(args)))
     if c == "react":

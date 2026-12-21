@@ -304,7 +304,7 @@ async def op_ack(d, req):
     names = [req["name"]] if req.get("name") else None
     if req.get("name"):
         await d.touch(req["name"])
-    scope = "SELECT i.* FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.state IN ('pending','claimed','held')"
+    scope = "SELECT i.* FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.state IN ('pending','claimed','held','stuck')"
     args = []
     if names:
         scope += " AND a.name=?"
@@ -352,7 +352,9 @@ async def op_status(d, req):
         "poll_set": sorted(f"{i}:{c}" for i, c in d.polling),
         "identities": [identity_dict(d, r) for r in d.q("SELECT * FROM identities")],
         "agents": [agent_dict(d, a) for a in d.q("SELECT * FROM agents ORDER BY name")],
-        "stuck": [dict(r) for r in d.q("SELECT seq, agent_id, channel, attempts FROM items WHERE state='stuck'")],
+        "stuck": [dict(r) for r in d.q("SELECT i.seq, i.agent_id, a.name agent, i.channel, i.attempts, i.updated_at since "
+                                       "FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.state='stuck' "
+                                       "ORDER BY i.seq")],
         "held": [dict(r) for r in d.q("SELECT i.seq, a.name agent, i.channel, i.updated_at since, i.note FROM items i "
                                       "JOIN agents a ON a.id=i.agent_id WHERE i.state='held' ORDER BY i.seq")],
         **sending.sending_status(d),
@@ -491,13 +493,40 @@ async def op_handoff_report(d, req):
     return {}
 
 
+async def op_stuck(d, req):
+    """Stuck items with enough to decide what to do with each. No Slack calls."""
+    rows = d.q("SELECT i.*, a.name agent, a.identity, c.name channel_name, c.kind, c.other_user, x.team_url "
+               "FROM items i JOIN agents a ON a.id=i.agent_id LEFT JOIN identities x ON x.user_id=a.identity "
+               "LEFT JOIN conv c ON c.identity=a.identity AND c.channel=i.channel "
+               "WHERE i.state='stuck' ORDER BY i.seq")
+    items = []
+    for r in rows:
+        who = d.q1("SELECT real_name, name FROM users_cache WHERE user_id=?", r["other_user"])
+        thread = r["thread_key"] if r["thread_key"] != "main" else None
+        items.append({"seq": r["seq"], "agent": r["agent"], "channel": r["channel"], "kind": r["kind"],
+                      "name": r["channel_name"], "with": (who["real_name"] or who["name"]) if who else None,
+                      "attempts": r["attempts"], "since": r["updated_at"],
+                      "permalink": permalink(r["team_url"] or "", r["channel"], r["last_ts"], thread)})
+    return {"items": items}
+
+
 async def op_retry(d, req):
-    n = d.db.execute("UPDATE items SET state='pending', attempts=0, lease_until=NULL WHERE state='stuck' AND seq IN (%s)"
-                     % ",".join("?" * len(req["seqs"])), req["seqs"]).rowcount
-    return {"requeued": n}
+    """Put stuck items (or, named by seq, held ones) back in the queue with their attempts reset."""
+    if req.get("all"):
+        rows = d.q("SELECT seq, agent_id FROM items WHERE state='stuck'")
+    else:
+        seqs = req.get("seqs") or []
+        rows = d.q("SELECT seq, agent_id FROM items WHERE state IN ('stuck','held') AND seq IN (%s)"
+                   % ",".join("?" * len(seqs)), *seqs)
+    for r in rows:
+        d.db.execute("UPDATE items SET state='pending', attempts=0, lease_until=NULL, updated_at=? WHERE seq=?",
+                     (time.time(), r["seq"]))
+        store.audit(d.db, "requeue", seq=r["seq"])
+        d.wake(r["agent_id"])
+    return {"requeued": len(rows)}
 
 
 OPS = {"identity_add": op_identity_add, "register": op_register, "deregister": op_deregister,
        "sub": op_sub, "inbox": op_inbox, "ack": op_ack, "unresolved": op_unresolved,
-       "status": op_status, "doctor": op_doctor, "log": op_log, "retry": op_retry, "handoff_report": op_handoff_report, "socket": op_socket,
+       "status": op_status, "doctor": op_doctor, "log": op_log, "retry": op_retry, "stuck": op_stuck, "handoff_report": op_handoff_report, "socket": op_socket,
        **sending.OPS}

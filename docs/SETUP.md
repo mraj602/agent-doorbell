@@ -561,7 +561,9 @@ watcher recognises those replies as the agent's, not yours.
 | `doorbell log --since 3600` | Audit trail for the last hour: deliveries, resolutions, subscription changes |
 | `doorbell inbox` | What's queued for the agent in this folder |
 | `doorbell sub add users @someone --why "..."` | Listen to someone else too (the agent can do this as well; you get a notification) |
-| `doorbell retry <seq>` | Re-queue a stuck item |
+| `doorbell stuck` | List the items no agent resolved, with a link to each |
+| `doorbell requeue <seq>` (or `--all`; `retry` is the same) | Re-queue stuck items (a held item too, by number) |
+| `doorbell ack <seq> --name <agent>` | Close a stuck or held item. Your own reply in Slack also closes it. |
 | `doorbell deregister` | Stop listening. With no agents left, the daemon makes zero API calls. |
 | `doorbell doctor` | Token, scopes, and the app IDs seen posting as you |
 | `doorbell review` | Approve, edit or reject the agents' drafts (if you set up sending) |
@@ -764,7 +766,7 @@ send_footer: ""                 # appended to messages Doorbell sends, e.g. " _(
 | Agent's `doorbell` commands are denied | Allow `Bash(doorbell *)` on the command line (step 6) or in your harness settings. |
 | Agent can't use Slack | Its Slack tool isn't allowed (step 6), or isn't signed in under the account the agent runs as (`CLAUDE_CONFIG_DIR` for Claude Code). |
 | Items keep coming back with `warning` | The agent isn't resolving them. Read its output (dispatcher log). |
-| Item `stuck` | `doorbell status` shows it; fix the cause, then `doorbell retry <seq>`. |
+| Item `stuck` | `doorbell stuck` lists it (`status` and `log` show it too, and you get a notification). Fix the cause and `doorbell requeue <seq>`, or close it with `doorbell ack <seq> --name <agent>`. |
 | `send`: `may not send directly` | The agent isn't granted. It should draft; you can `doorbell grant <agent>`. |
 | `send`: `Doorbell is locked` | The daemon restarted. Run `doorbell unlock`. |
 | `send`: `no longer matches` | The agent's subscription changed since you granted it. Check it with `doorbell status`, then `doorbell grant <agent>` again. |

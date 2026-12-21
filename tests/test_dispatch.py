@@ -358,3 +358,35 @@ def test_ack_held_then_ack_closes_and_a_queued_handoff_is_not_held(env, alice, t
     assert env.call("status")["held"] == []
     r = env.cli("dispatch", "--name", name, "--dir", tmp_path, "--ack-on-handoff", "--", "true", check=False)
     assert r.returncode != 0 and "needs --handoff" in r.stderr
+
+
+def test_stuck_items_can_be_listed_requeued_and_closed(env, alice):
+    from conftest import until
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "one", user=alice)
+
+    def stuck():
+        env.items(name, claim=True)   # claim and never resolve, until max_attempts
+        return env.call("status")["stuck"]
+
+    until(stuck, 20, "item stuck")
+    listed = json.loads(env.cli("stuck").stdout)["items"]
+    assert [(i["agent"], i["with"], i["attempts"]) for i in listed] == [(name, "Alice", 2)]
+    assert listed[0]["permalink"].startswith("https://mock.slack.test/archives/" + dm)
+    seq = listed[0]["seq"]
+    assert env.call("status")["stuck"][0]["agent"] == name
+    assert "See: doorbell stuck" in (env.home / "daemon.log").read_text()
+    p = env.popen("wait", "--name", name)
+    until(lambda: env.agent(name)["waiters"] == 1, what="waiter")
+    assert json.loads(env.cli("requeue", "--all").stdout) == {"requeued": 1}
+    p.communicate(timeout=15)   # requeue wakes the waiter
+    assert env.items(name)[0]["state"] == "pending"
+    until(stuck, 20, "stuck again")
+    env.cli("ack", seq, "--name", name, "--outcome", "ignored")
+    assert env.agent(name)["items"] == {"done": 1}
+    env.mock.post(dm, "two", user=alice)
+    until(stuck, 20, "second item stuck")
+    env.mock.post(dm, "answered it myself", user=env.me)
+    until(lambda: env.call("status")["stuck"] == [], what="owner reply closes it")
+    assert env.cli("requeue", check=False).returncode != 0

@@ -161,7 +161,9 @@ The full design, with Slack's limits, measurements and the numbers behind each c
   `(agent, channel, ts)`, so it is never duplicated.
 - **At-least-once delivery:** `inbox --claim` leases items for 15 minutes. `ack` resolves
   them. An expired lease returns the item with `warning: re-delivered`, and after 3 attempts
-  it becomes `stuck` and you get a desktop notification. A crashed agent loses nothing.
+  it becomes `stuck` and you get a desktop notification (also in the daemon's log and `doorbell log`).
+  `doorbell stuck` lists stuck items, `requeue` delivers them again, and your reply in Slack or an
+  `ack` closes them. A crashed agent loses nothing.
 - **Held:** an item the receiver keeps for you (`ack --outcome held`, or every handed-off item with
   `dispatch --ack-on-handoff`) has no lease: it isn't delivered again or marked stuck, `status`
   lists it, and your reply in Slack or a later `ack` ends it. A new message in the same thread
