@@ -2,6 +2,7 @@
 import json
 import sys
 import textwrap
+import time
 
 import pytest
 
@@ -318,3 +319,42 @@ def test_handoff_health_survives_a_restart_and_old_databases_get_the_column(make
     env.stop_daemon()
     env.start()
     assert env.agent("h")["handoff"]["last_failure_reason"] == "exit 3: nobody"
+
+
+def test_held_items_are_not_redelivered_and_end_on_an_ack_or_owner_reply(env, alice, tmp_path):
+    from conftest import until
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"}, on_manual_reply="ignore")
+    env.mock.post(dm, "for the owner", user=alice)
+    cmd, out = receiver(tmp_path)
+    p = env.popen("dispatch", "--name", name, "--dir", tmp_path, "--handoff", cmd, "--ack-on-handoff")
+    try:
+        until(lambda: env.call("status")["held"], what="item held")
+        held = env.call("status")["held"]
+        assert held[0]["agent"] == name and env.agent(name)["items"] == {"held": 1}
+        time.sleep(2.5)   # past the 1.5 s lease and a lifecycle tick
+        assert len(lines(out)) == 1 and env.call("status")["stuck"] == [] and env.items(name) == []
+        env.mock.post(dm, "my answer", user=env.me)
+        until(lambda: env.call("status")["held"] == [], what="owner reply ends it")
+        assert env.agent(name)["items"] == {"done": 1}
+    finally:
+        p.terminate()
+        p.communicate(timeout=15)
+
+
+def test_ack_held_then_ack_closes_and_a_queued_handoff_is_not_held(env, alice, tmp_path):
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "keep this", user=alice)
+    seq = env.wait_items(name, claim=True)[0]["seq"]
+    env.cli("ack", seq, "--name", name, "--outcome", "held")
+    assert [h["seq"] for h in env.call("status")["held"]] == [seq]
+    env.cli("ack", seq, "--name", name)
+    assert env.call("status")["held"] == [] and env.agent(name)["items"] == {"done": 1}
+    env.mock.post(dm, "queued for later", user=alice)
+    env.wait_items(name)
+    cmd, _ = receiver(tmp_path, code=8)
+    env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff", cmd, "--ack-on-handoff")
+    assert env.call("status")["held"] == []
+    r = env.cli("dispatch", "--name", name, "--dir", tmp_path, "--ack-on-handoff", "--", "true", check=False)
+    assert r.returncode != 0 and "needs --handoff" in r.stderr

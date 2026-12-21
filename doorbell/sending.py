@@ -436,7 +436,7 @@ async def open_item(d, req):
     """The open item an agent answers, and where the answer goes. Sending can only reach the
     conversation of an item the agent holds, never an arbitrary channel."""
     a = await d.touch(req["name"])
-    it = d.q1("SELECT * FROM items WHERE seq=? AND agent_id=? AND state IN ('pending','claimed')",
+    it = d.q1("SELECT * FROM items WHERE seq=? AND agent_id=? AND state IN ('pending','claimed','held')",
               int(req["seq"]), a["id"])
     if not it:
         raise ValueError(f"item {req['seq']} is not an open item of agent {a['name']}")

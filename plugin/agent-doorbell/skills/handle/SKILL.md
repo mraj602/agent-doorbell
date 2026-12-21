@@ -18,7 +18,8 @@ reply. This skill is only the procedure.
      Then run `doorbell ack <seq> --outcome replied|drafted|reacted`. The plugin's hook may
      already have acked it; acking twice is harmless.
    - **Ignore:** `doorbell ack <seq> --outcome ignored --note "<why>"`.
-   - **Leave for the owner:** `doorbell ack <seq> --outcome escalated --note "<one-line summary>"`.
+   - **Leave for the owner:** `doorbell ack <seq> --outcome escalated --note "<one-line summary>"`,
+     or `--outcome held` to keep it open in `doorbell status` until they reply.
    If a Slack tool is denied or fails, don't retry in a loop: escalate the item with the reply
    you would have sent in the note.
 3. Stop when every item is resolved. A Stop hook won't let you finish while a claimed item is

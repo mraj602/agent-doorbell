@@ -142,3 +142,9 @@ def test_service_install_help_prints_help_and_installs_nothing(capsys):
     with pytest.raises(SystemExit) as e:
         build_parser().parse_args(["service", "install", "--help"])
     assert e.value.code == 0 and "--dispatch" in capsys.readouterr().out
+
+
+def test_service_dispatcher_passes_ack_on_handoff(tmp_path):
+    from doorbell import service
+    us = service.units("bot", str(tmp_path), [], handoff="x", ack_on_handoff=True)
+    assert "--ack-on-handoff" in us["doorbell-dispatch-bot"]["argv"]

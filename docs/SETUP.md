@@ -482,8 +482,8 @@ doorbell dispatch --name main --dir ~/doorbell-agents/main \
   (`{"doorbell": 1, "agent": ..., "resolve": "...", "items": [...]}`, the same items as
   `doorbell inbox`, with message text and context). `resolve` tells the receiving session that it
   must resolve every item and gives the exact `doorbell ack <seqs> --name <agent> --outcome ...`
-  command: that session never loads the agent folder's AGENTS.md. To hold an item for the owner,
-  ack it with `--outcome escalated`. The example uses [Watchyard](https://github.com/mraj602/watchyard)
+  command: that session never loads the agent folder's AGENTS.md. To keep an item open for the
+  owner, ack it with `--outcome held` (below). The example uses [Watchyard](https://github.com/mraj602/watchyard)
   peers: the session that ran `wy peers tag add slack-orchestrator` receives it.
 - Exit codes in `--handoff-ok` (default `0,8`: delivered, or queued for an offline machine)
   mean handed off. Any other exit code (for example nobody holds the tag) runs the command
@@ -494,6 +494,14 @@ doorbell dispatch --name main --dir ~/doorbell-agents/main \
   unresolved batch comes back after `lease` (15 minutes) and is handed off again, up to
   `max_attempts` times, then becomes `stuck`. So a receiving agent on another machine should
   post a reply in Slack for every item it handles (a draft doesn't resolve it).
+- **Held items.** `doorbell ack <seq> --outcome held` marks an item the receiver keeps for you: it
+  is not delivered again and never becomes `stuck`. It stays listed under `held` in
+  `doorbell status` until you reply in Slack (even for an agent with `--on-manual-reply ignore`),
+  or it is acked with another outcome. With `--ack-on-handoff`, the dispatcher holds every batch
+  whose handoff exits 0, so nothing is handed off twice. It trusts that exit code: if the receiving
+  session then drops the batch, the items just wait in `held` for you. Other `--handoff-ok` codes
+  (8, queued for an offline machine) don't hold: those items keep their lease. A held item is still
+  open, so an agent you granted direct sending can still reply to it, however old it is.
 - The batch carries message text. Where it goes is up to the handoff command; Watchyard sends
   it through its hub when the session is on another machine.
 - `wy peers send` normally works only from inside a Claude Code session (it refuses with

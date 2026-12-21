@@ -12,6 +12,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   nobody holds the tag, that the receiving session may have been ended for being idle and
   should be pinned. `doorbell status` shows `handoff` per agent (`last_ok`, `last_failure`,
   `last_failure_reason`; kept in the database, so it survives a daemon restart).
+- A `held` state for items the receiver keeps for the owner: `doorbell ack <seq> --outcome held`.
+  Held items are not delivered again or marked `stuck`, are listed under `held` in
+  `doorbell status`, and end when the owner replies in Slack or with a later `doorbell ack`.
+- `doorbell dispatch --ack-on-handoff` (also on `service install`) holds each batch whose handoff
+  command exits 0, so it is not handed off again.
 
 ### Changed
 

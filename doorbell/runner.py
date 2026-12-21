@@ -76,19 +76,37 @@ def report_handoff(name, ok, reason=None):
         pass
 
 
-def resolve_note(name, seqs):
+def resolve_note(name, seqs, held=False):
     """How to resolve a handed-off batch. A session that receives it (a live session reached through
     Watchyard, say) never loaded the agent folder's AGENTS.md, so the batch itself carries the rule
     and the exact command."""
+    ack = (f"`doorbell ack {' '.join(str(s) for s in seqs)} --name {name} "
+           f"--outcome replied|drafted|reacted|ignored|escalated|handled --note \"...\"` "
+           f"on the machine that runs Doorbell (one or more seqs).")
+    if held:
+        return (f"Close every item when it is dealt with: a reply in its thread through the Slack MCP closes "
+                f"it; otherwise run {ack} Once delivered, these items are held for you and not handed off "
+                f"again (a message that had to be queued keeps its lease and may arrive twice).")
     return (f"Resolve every item, or it is handed off again after its lease and ends up stuck. "
-            f"A reply in its thread through the Slack MCP resolves it; otherwise run "
-            f"`doorbell ack {' '.join(str(s) for s in seqs)} --name {name} "
-            f"--outcome replied|drafted|reacted|ignored|escalated|handled --note \"...\"` "
-            f"on the machine that runs Doorbell (one or more seqs). "
-            f"To hold an item for the owner, ack it with --outcome escalated.")
+            f"A reply in its thread through the Slack MCP resolves it; otherwise run {ack} "
+            f"To keep an item open for the owner, use --outcome held: it stays in `doorbell status` "
+            f"until the owner replies or it is acked.")
 
 
-def hand_off(name, handoff, folder, env, timeout, ok):
+def hold(name, seqs):
+    """--ack-on-handoff: the receiver has the batch, so its items are held, not leased."""
+    while True:
+        try:
+            cli.call("ack", name=name, seqs=seqs, outcome="held", note="handed off")
+            return
+        except cli.DaemonDown:
+            time.sleep(3)
+        except SystemExit as e:
+            log(f"could not hold {seqs}: {e}; they come back after their lease")
+            return
+
+
+def hand_off(name, handoff, folder, env, timeout, ok, ack=False):
     """Claim only the new items and pipe them to the handoff command.
     Returns "handed", "empty" (nothing new) or "failed"."""
     try:
@@ -99,7 +117,8 @@ def hand_off(name, handoff, folder, env, timeout, ok):
     if not items:
         return "empty"
     seqs = [it["seq"] for it in items]
-    payload = json.dumps({"doorbell": 1, "agent": name, "resolve": resolve_note(name, seqs), "items": items},
+    payload = json.dumps({"doorbell": 1, "agent": name, "resolve": resolve_note(name, seqs, held=ack),
+                          "items": items},
                          ensure_ascii=False)
     try:
         r = subprocess.run(handoff, shell=True, cwd=folder, env=env, input=payload, text=True,
@@ -113,6 +132,8 @@ def hand_off(name, handoff, folder, env, timeout, ok):
     if rc in ok:
         log(f"handed off {seqs} ({len(payload)} bytes, exit {rc}){': ' + said if said else ''}")
         report_handoff(name, True)
+        if ack and rc == 0:   # other accepted codes (8: queued) don't say the receiver has it
+            hold(name, seqs)
         return "handed"
     hint = NO_HOLDER_HINT if NO_HOLDER.search(said) else ""
     log(f"handoff failed for {seqs} (exit {rc}){': ' + said if said else ''}{hint}")
@@ -120,10 +141,13 @@ def hand_off(name, handoff, folder, env, timeout, ok):
     return "failed"
 
 
-def dispatch(name, command, folder, timeout, once=False, handoff=None, handoff_ok=(0, 8)):
+def dispatch(name, command, folder, timeout, once=False, handoff=None, handoff_ok=(0, 8),
+             ack_on_handoff=False):
     if not command and not handoff:
         raise SystemExit("error: give the command to run after --, e.g. "
                          'doorbell dispatch -- claude -p "/agent-doorbell:handle"')
+    if ack_on_handoff and not handoff:
+        raise SystemExit("error: --ack-on-handoff needs --handoff")
     folder = os.path.abspath(folder)
     env = dict(os.environ, DOORBELL_AGENT=name)
     failures = 0
@@ -136,7 +160,7 @@ def dispatch(name, command, folder, timeout, once=False, handoff=None, handoff_o
             log("agent was deregistered; exiting")
             return
         if handoff:
-            outcome = hand_off(name, handoff, folder, env, timeout, handoff_ok)
+            outcome = hand_off(name, handoff, folder, env, timeout, handoff_ok, ack_on_handoff)
             if outcome == "handed":
                 failures = 0
                 if once:

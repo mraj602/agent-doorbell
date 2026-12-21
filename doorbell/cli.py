@@ -187,7 +187,8 @@ def build_parser():
     a.add_argument("seqs", nargs="*", type=int)
     a.add_argument("--name")
     a.add_argument("--outcome", default="handled",
-                   help="replied | drafted | reacted | ignored | escalated | handled")
+                   help="replied | drafted | reacted | ignored | escalated | handled; held keeps the item "
+                        "open for the owner without redelivering it")
     a.add_argument("--note")
 
     ds = sp.add_parser("dispatch", help="headless runner: wait, run a command per batch, repeat")
@@ -202,6 +203,9 @@ def build_parser():
                          "needs `wy peers trust doorbell` (Watchyard 1.3.0+); otherwise it exits 4")
     ds.add_argument("--handoff-ok", default="0,8", metavar="CODES",
                     help="exit codes of --handoff that mean handed off (default 0,8)")
+    ds.add_argument("--ack-on-handoff", action="store_true",
+                    help="when --handoff exits 0, hold the batch: it isn't handed off again or marked stuck, "
+                         "and stays in `doorbell status` until the owner replies or it is acked")
     ds.add_argument("command", nargs="*", help="-- then the command to run")
 
     sv = sp.add_parser("service", help="install the daemon (and optionally a dispatcher) as a user service")
@@ -212,6 +216,7 @@ def build_parser():
                     "(see `doorbell dispatch --handoff`); the command after -- is then optional. For "
                     "`wy peers send` from a service, run `wy peers trust doorbell` once (Watchyard 1.3.0+)")
     sv.add_argument("--handoff-ok", metavar="CODES", help="exit codes of --handoff that mean handed off")
+    sv.add_argument("--ack-on-handoff", action="store_true", help="see `doorbell dispatch --ack-on-handoff`")
     sv.add_argument("command", nargs="*", help="-- then the dispatcher command")
 
     so = sp.add_parser("socket", help="owner: Socket Mode (Slack pushes messages) for an app only you use")
@@ -326,11 +331,12 @@ def run(args):
         from .runner import dispatch
         ok = {int(c) for c in args.handoff_ok.split(",") if c.strip()}
         return dispatch(agent_name_in(args.dir, args), strip_dashes(args.command), args.dir,
-                        args.timeout, args.once, handoff=args.handoff, handoff_ok=ok)
+                        args.timeout, args.once, handoff=args.handoff, handoff_ok=ok,
+                        ack_on_handoff=args.ack_on_handoff)
     if c == "service":
         from .service import service
         return service(args.action, args.dispatch, args.dir, strip_dashes(args.command),
-                       handoff=args.handoff, handoff_ok=args.handoff_ok)
+                       handoff=args.handoff, handoff_ok=args.handoff_ok, ack_on_handoff=args.ack_on_handoff)
     if c == "identity":
         return out(call("identity_add", token_file=args.token_file))
     if c == "login":

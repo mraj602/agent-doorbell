@@ -17,7 +17,7 @@ SYSTEMD_DIR = Path.home() / ".config/systemd/user"
 LAUNCHD_DIR = Path.home() / "Library/LaunchAgents"
 
 
-def units(dispatch, folder, command, handoff=None, handoff_ok=None):
+def units(dispatch, folder, command, handoff=None, handoff_ok=None, ack_on_handoff=False):
     exe = doorbell_argv()
     out = {"doorbelld": {"desc": "Agent Doorbell watcher (polls Slack only while agents are registered)",
                          "argv": exe + ["daemon"], "cwd": None, "after": None}}
@@ -31,7 +31,8 @@ def units(dispatch, folder, command, handoff=None, handoff_ok=None):
         exe_path = shutil.which(command[0]) if command else None
         if exe_path:
             command = [exe_path] + command[1:]
-        extra = (["--handoff", handoff] if handoff else []) + (["--handoff-ok", handoff_ok] if handoff_ok else [])
+        extra = (["--handoff", handoff] if handoff else []) + (["--handoff-ok", handoff_ok] if handoff_ok else []) \
+            + (["--ack-on-handoff"] if ack_on_handoff else [])
         out[f"doorbell-dispatch-{dispatch}"] = {
             "desc": f"Agent Doorbell dispatcher for agent {dispatch}",
             "argv": exe + ["dispatch", "--name", dispatch, "--dir", folder] + extra + (["--"] + command if command else []),
@@ -156,14 +157,14 @@ def wait_for_daemon(seconds=15):
     return False
 
 
-def service(action, dispatch, folder, command, handoff=None, handoff_ok=None):
+def service(action, dispatch, folder, command, handoff=None, handoff_ok=None, ack_on_handoff=False):
     system = platform.system()
     if system == "Windows":
-        return service_windows(action, dispatch, folder, command, handoff, handoff_ok)
+        return service_windows(action, dispatch, folder, command, handoff, handoff_ok, ack_on_handoff)
     mac = system == "Darwin"
     if not mac and not shutil.which("systemctl"):
         raise SystemExit("error: no systemd found. Run `doorbell daemon` under your own supervisor instead.")
-    us = units(dispatch, folder, command, handoff, handoff_ok) if action != "uninstall" else \
+    us = units(dispatch, folder, command, handoff, handoff_ok, ack_on_handoff) if action != "uninstall" else \
         {"doorbelld": None, **({f"doorbell-dispatch-{dispatch}": None} if dispatch else {})}
     for name, u in us.items():
         if mac:
@@ -207,8 +208,8 @@ def service(action, dispatch, folder, command, handoff=None, handoff_ok=None):
             print("Tip: `loginctl enable-linger $USER` keeps user services running when you are logged out.")
 
 
-def service_windows(action, dispatch, folder, command, handoff=None, handoff_ok=None):
-    us = units(dispatch, folder, command, handoff, handoff_ok) if action != "uninstall" else \
+def service_windows(action, dispatch, folder, command, handoff=None, handoff_ok=None, ack_on_handoff=False):
+    us = units(dispatch, folder, command, handoff, handoff_ok, ack_on_handoff) if action != "uninstall" else \
         {"doorbelld": None, **({f"doorbell-dispatch-{dispatch}": None} if dispatch else {})}
     task_dir = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "doorbell" / "tasks"
     for name, u in us.items():

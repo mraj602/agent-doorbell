@@ -304,7 +304,7 @@ async def op_ack(d, req):
     names = [req["name"]] if req.get("name") else None
     if req.get("name"):
         await d.touch(req["name"])
-    scope = "SELECT i.* FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.state IN ('pending','claimed')"
+    scope = "SELECT i.* FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.state IN ('pending','claimed','held')"
     args = []
     if names:
         scope += " AND a.name=?"
@@ -325,6 +325,8 @@ async def op_ack(d, req):
                 seqs.add(it["seq"])
     if names:   # an agent may only resolve its own items
         seqs &= {r["seq"] for r in d.q(scope, *args)}
+    if outcome == "held":
+        return {"acked": [], "held": [s for s in sorted(seqs) if d.hold(s, note)]}
     done = [s for s in sorted(seqs) if d.resolve(s, outcome, note)]
     return {"acked": done}
 
@@ -351,6 +353,8 @@ async def op_status(d, req):
         "identities": [identity_dict(d, r) for r in d.q("SELECT * FROM identities")],
         "agents": [agent_dict(d, a) for a in d.q("SELECT * FROM agents ORDER BY name")],
         "stuck": [dict(r) for r in d.q("SELECT seq, agent_id, channel, attempts FROM items WHERE state='stuck'")],
+        "held": [dict(r) for r in d.q("SELECT i.seq, a.name agent, i.channel, i.updated_at since, i.note FROM items i "
+                                      "JOIN agents a ON a.id=i.agent_id WHERE i.state='held' ORDER BY i.seq")],
         **sending.sending_status(d),
     }
     if req.get("verbose"):

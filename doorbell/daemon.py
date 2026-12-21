@@ -606,7 +606,8 @@ class Daemon:
         by_agent = m.get("app_id") in self.cfg["agent_app_ids"] or self.sent_by_doorbell(identity, ch, m)
         key = self.thread_key(m)
         rows = self.q("SELECT i.*, a.on_manual_reply, a.name FROM items i JOIN agents a ON a.id=i.agent_id "
-                      "WHERE a.identity=? AND i.channel=? AND i.state IN ('pending','claimed') AND i.last_ts < ?",
+                      "WHERE a.identity=? AND i.channel=? AND i.state IN ('pending','claimed','held') "
+                      "AND i.last_ts < ?",
                       identity, ch, m["ts"])
         for it in rows:
             if it["agent_id"] in skip_agents:
@@ -616,8 +617,18 @@ class Daemon:
                 continue
             if by_agent:
                 self.resolve(it["seq"], "replied", "observed: sent through an agent app")
-            elif it["on_manual_reply"] == "defer":
+            elif it["on_manual_reply"] == "defer" or it["state"] == "held":   # held: waits for this reply
                 self.resolve(it["seq"], "owner_replied", "observed: typed by owner")
+
+    def hold(self, seq, note=None):
+        """The receiver keeps an item for the owner: no lease, so it isn't delivered again or
+        marked stuck. It stays open until the owner replies in Slack or it is acked."""
+        if self.db.execute("UPDATE items SET state='held', note=?, lease_until=NULL, updated_at=? "
+                           "WHERE seq=? AND state NOT IN ('done','held')", (note, time.time(), seq)).rowcount:
+            a = self.q1("SELECT a.name FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.seq=?", seq)
+            store.audit(self.db, "held", a["name"] if a else None, seq=seq, note=note)
+            return True
+        return False
 
     def resolve(self, seq, outcome, note=None):
         it = self.q1("SELECT * FROM items WHERE seq=?", seq)
