@@ -55,7 +55,8 @@ def ensure_registered(name, folder):
             sub_file = os.path.join(folder, "sub.yaml")
             found = os.path.exists(sub_file)
             sub = agent_folder.load_sub(sub_file) if found else {}
-            cli.call("register", name=name, sub=sub, sub_file=sub_file if found else None)
+            cli.call("register", name=name, sub=sub, sub_file=sub_file if found else None,
+                     **agent_folder.load_options(folder))
             log(f"registered agent {name!r} from {sub_file if found else 'defaults'}")
             return
         except cli.DaemonDown:

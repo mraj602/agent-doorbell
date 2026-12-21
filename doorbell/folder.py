@@ -8,6 +8,36 @@ import yaml
 from . import config
 
 
+OPTIONS_FILE = "register.yaml"
+OPTION_KEYS = ("resume", "idle_ttl", "max_catchup", "on_manual_reply")
+
+
+def is_agent_folder(path, name):
+    marker = os.path.join(path, ".doorbell-agent")
+    if os.path.exists(marker):
+        with open(marker, encoding="utf-8") as f:
+            return f.read().strip() == name
+    return os.path.exists(os.path.join(path, "sub.yaml"))
+
+
+def load_options(path):
+    """The `register` flags saved in an agent folder."""
+    file = os.path.join(path, OPTIONS_FILE)
+    if not os.path.exists(file):
+        return {}
+    with open(file, encoding="utf-8") as f:
+        saved = yaml.safe_load(f) or {}
+    if not isinstance(saved, dict) or set(saved) - set(OPTION_KEYS):
+        raise ValueError(f"{file}: expected only the keys {', '.join(OPTION_KEYS)}")
+    return saved
+
+
+def save_options(path, options):
+    write_atomic(os.path.join(path, OPTIONS_FILE),
+                 "# `doorbell register` flags, kept so a plain `register` repeats them.\n"
+                 + yaml.safe_dump(options, sort_keys=False))
+
+
 def load_sub(path):
     """A subscription file as a dict; an empty file is an empty subscription."""
     with open(path, encoding="utf-8") as f:

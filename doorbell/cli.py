@@ -338,12 +338,7 @@ def run(args):
     if c == "logout":
         return logout(args)
     if c == "register":
-        path = args.sub or ("sub.yaml" if Path("sub.yaml").exists() else None)
-        sub = folder.load_sub(path) if path else None
-        return out(call("register", name=agent_name(args), identity=args.identity, sub=sub,
-                        sub_file=os.path.abspath(path) if path else None, resume=args.resume,
-                        idle_ttl=args.idle_ttl, max_catchup=args.max_catchup,
-                        on_manual_reply=args.on_manual_reply))
+        return out(register_cmd(args))
     if c == "deregister":
         return out(call("deregister", name=agent_name(args)))
     if c == "sub":
@@ -378,6 +373,27 @@ def run(args):
     if c == "request-send":
         return out(call("request_send", name=agent_name(args), why=args.why))
     return run_owner(args)
+
+
+def register_cmd(args):
+    """`doorbell register`. Flags given are saved in the agent folder; saved ones apply when the
+    flag is left out."""
+    name = agent_name(args)
+    path = args.sub or ("sub.yaml" if Path("sub.yaml").exists() else None)
+    sub = folder.load_sub(path) if path else None
+    here = os.getcwd() if folder.is_agent_folder(os.getcwd(), name) else None
+    flags = {k: v for k in folder.OPTION_KEYS if (v := getattr(args, k)) is not None}
+    try:
+        options = {**(folder.load_options(here) if here else {}), **flags}
+    except (ValueError, yaml.YAMLError) as e:
+        raise SystemExit(f"error: {e}")
+    res = call("register", name=name, identity=args.identity, sub=sub,
+               sub_file=os.path.abspath(path) if path else None, **options)
+    if flags and here:
+        folder.save_options(here, options)
+    elif flags:
+        res["warning"] = "these flags apply now but were not saved: run `register` in the agent folder to keep them"
+    return res
 
 
 def sub_cmd(args):

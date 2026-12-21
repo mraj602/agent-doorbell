@@ -6,7 +6,7 @@ Run these from this folder; your agent name is read from `.doorbell-agent`.
 
 | Step | Command | Notes |
 |---|---|---|
-| Register (first run) | `doorbell register` | Uses `sub.yaml` from this folder. Only needed once: if another command says `no agent named ...`, register and continue. Re-running it sets your subscription to what `sub.yaml` says. |
+| Register (first run) | `doorbell register` | Uses `sub.yaml` (and any flags saved in `register.yaml`) from this folder. Only needed once: if another command says `no agent named ...`, register and continue. Re-running it sets your subscription to what `sub.yaml` says. |
 | Wait for work | `doorbell wait` | Blocks with no cost until there is work, then prints `{"pending": n, "unresolved": m}`. |
 | Claim the queue | `doorbell inbox --claim` | JSON `items`, each with `seq`, `messages`, `context`, `reply_to` (`channel_id`, `thread_ts`) and `warning`. Claimed items are leased for 15 minutes. |
 | Resolve an item | `doorbell ack <seq> --outcome replied\|drafted\|reacted\|ignored\|escalated --note "..."` | Every claimed item must be resolved. Unresolved items come back when the lease expires and become `stuck` after 3 attempts. |

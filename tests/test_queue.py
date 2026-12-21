@@ -291,3 +291,40 @@ def test_save_sub_keeps_template_comments_and_only_writes_yaml(tmp_path):
     with pytest.raises(ValueError, match="only a .yaml file"):
         folder.save_sub(str(other), {"allow_bots": ["B1"]}, "allow_bots")
     assert other.read_text() == ""
+
+
+def test_register_flags_are_saved_and_an_explicit_flag_wins(env, tmp_path):
+    (tmp_path / ".doorbell-agent").write_text("flag-agent\n")
+    env.cli("register", "--resume", "now", "--idle-ttl", "120", "--max-catchup", "60",
+            "--on-manual-reply", "ignore", cwd=tmp_path)
+    keys = ("resume_policy", "idle_ttl", "max_catchup")
+
+    def stored():
+        row = env.db().execute("SELECT * FROM agents WHERE name='flag-agent'").fetchone()
+        return [row[k] for k in (*keys, "on_manual_reply")]
+
+    env.cli("register", cwd=tmp_path)
+    assert stored() == ["now", 120, 60, "ignore"]
+    env.cli("register", "--idle-ttl", "300", cwd=tmp_path)
+    assert stored() == ["now", 300, 60, "ignore"]
+    env.cli("register", cwd=tmp_path)
+    assert stored() == ["now", 300, 60, "ignore"]
+    # a dispatcher that registers the agent again uses them too
+    env.call("deregister", name="flag-agent")
+    from doorbell import cli, config, runner
+    old, config.ENDPOINT = config.ENDPOINT, env.endpoint
+    try:
+        runner.ensure_registered("flag-agent", str(tmp_path))
+    finally:
+        config.ENDPOINT = old
+    assert stored() == ["now", 300, 60, "ignore"]
+
+
+def test_register_rejects_a_bad_saved_option(env, tmp_path):
+    (tmp_path / ".doorbell-agent").write_text("bad-flags\n")
+    (tmp_path / "register.yaml").write_text("on_manual_reply: maybe\n")
+    r = env.cli("register", cwd=tmp_path, check=False)
+    assert r.returncode != 0 and "defer | ignore" in r.stderr
+    (tmp_path / "register.yaml").write_text("sub: {}\n")
+    r = env.cli("register", cwd=tmp_path, check=False)
+    assert r.returncode != 0 and "expected only the keys" in r.stderr

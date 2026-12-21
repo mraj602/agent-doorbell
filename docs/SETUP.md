@@ -684,7 +684,9 @@ the subscription the agent already has.
 ### Registration options
 
 Options that apply to the agent rather than to what it hears are flags on
-`doorbell register`, run in the agent's folder:
+`doorbell register`, run in the agent's folder. A flag you give is saved in `register.yaml` there,
+and later runs of `register` without it (yours, the agent's or the dispatcher's) use the saved
+value. A flag given again wins. To go back to a default, delete its line from `register.yaml`:
 
 | Flag | Default | Meaning |
 |---|---|---|

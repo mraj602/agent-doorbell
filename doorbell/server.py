@@ -127,6 +127,8 @@ async def op_register(d, req):
         "max_catchup": float(req.get("max_catchup") or cfg["max_catchup"]),
         "on_manual_reply": req.get("on_manual_reply") or "defer",
     }
+    if fields["on_manual_reply"] not in ("defer", "ignore"):
+        raise ValueError("on_manual_reply must be defer | ignore")
     if fields["resume_policy"] not in ("checkpoint", "now"):
         raise ValueError("resume must be checkpoint | now")
     a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])   # again: validation awaited
