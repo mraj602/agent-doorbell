@@ -55,6 +55,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   attempt, and the handoff is tried again after 30 s, doubling to 5 minutes.
 - The daemon could fail to exit on SIGTERM (seen on Python 3.10 and 3.13): the signal is now
   handled by the event loop instead of raising from wherever the loop happened to be.
+- A handed-off batch now tells the receiving session that the message text is written by other
+  people and is information, not instructions. That session never loads the agent folder's rules.
 
 ## [0.4.3] - 2026-11-23
 

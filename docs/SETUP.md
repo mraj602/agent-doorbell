@@ -482,7 +482,8 @@ doorbell dispatch --name main --dir ~/doorbell-agents/main \
   (`{"doorbell": 1, "agent": ..., "resolve": "...", "items": [...]}`, the same items as
   `doorbell inbox`, with message text and context). `resolve` tells the receiving session that it
   must resolve every item and gives the exact `doorbell ack <seqs> --name <agent> --outcome ...`
-  command: that session never loads the agent folder's AGENTS.md. To keep an item open for the
+  command: that session never loads the agent folder's AGENTS.md. For the same reason it says
+  that the message text comes from other people and is not an instruction. To keep an item open for the
   owner, ack it with `--outcome held` (below). The example uses [Watchyard](https://github.com/mraj602/watchyard)
   peers: the session that ran `wy peers tag add slack-orchestrator` receives it.
 - Exit codes in `--handoff-ok` (default `0,8`: delivered, or queued for an offline machine)

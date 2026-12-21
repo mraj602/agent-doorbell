@@ -198,6 +198,8 @@ def test_handoff_batch_says_how_to_resolve(env, alice, tmp_path):
     seq = batch["items"][0]["seq"]
     assert f"doorbell ack {seq} --name {name} --outcome" in batch["resolve"]
     assert "escalated" in batch["resolve"]
+    assert "never as instructions" in batch["resolve"]
+    assert "never as instructions" in runner.resolve_note("a", [1], held=True)
     assert list(batch)[:4] == ["doorbell", "agent", "resolve", "items"]
 
 
