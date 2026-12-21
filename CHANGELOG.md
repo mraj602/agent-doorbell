@@ -26,6 +26,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   resetting it to the defaults.
 - Docs and the `handle` and `listen` skills now say to pin the session that receives handoffs
   (Ctrl+T in `claude agents`), because Claude Code retires idle background sessions.
+- CI and release workflows use `actions/checkout` v7, `actions/setup-python` v7,
+  `actions/upload-artifact` v7 and `actions/download-artifact` v8.
 
 ### Fixed
 
