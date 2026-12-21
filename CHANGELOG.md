@@ -28,6 +28,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   (Ctrl+T in `claude agents`), because Claude Code retires idle background sessions.
 - CI and release workflows use `actions/checkout` v7, `actions/setup-python` v7,
   `actions/upload-artifact` v7 and `actions/download-artifact` v8.
+- The release workflow publishes to PyPI only when the repository variable
+  `PYPI_TRUSTED_PUBLISHER` is `true`, and says so in a notice otherwise, instead of failing.
 
 ### Fixed
 

@@ -1,5 +1,6 @@
 # Release: a tag vX.Y.Z builds the sdist and wheel, publishes a GitHub Release with both and the
-# matching CHANGELOG.md section, then publishes to PyPI in a separate job.
+# matching CHANGELOG.md section. Publishing to PyPI is a separate job, off until the repository
+# variable PYPI_TRUSTED_PUBLISHER is "true"; the GitHub Release never waits for it.
 name: release
 
 on:
@@ -72,9 +73,11 @@ jobs:
 
   # Needs the PyPI trusted publisher configured first: on pypi.org, add a (pending) publisher for
   # this repository with workflow release.yml and environment pypi. Also create a GitHub
-  # environment named pypi (optionally with required reviewers).
+  # environment named pypi (optionally with required reviewers). Then set the repository variable
+  # PYPI_TRUSTED_PUBLISHER=true (Settings > Secrets and variables > Actions > Variables).
   pypi:
     needs: build
+    if: vars.PYPI_TRUSTED_PUBLISHER == 'true'
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -88,3 +91,14 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
+
+  pypi-skipped:
+    needs: build
+    if: vars.PYPI_TRUSTED_PUBLISHER != 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Say why nothing went to PyPI
+        run: >-
+          echo "::notice title=PyPI publish skipped::The repository variable PYPI_TRUSTED_PUBLISHER is not
+          'true'. Set up the trusted publisher on pypi.org, then set the variable (docs/RELEASING.md)."
