@@ -11,7 +11,7 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - A failed `--handoff` is easier to diagnose. The dispatcher log says, when the error means
   nobody holds the tag, that the receiving session may have been ended for being idle and
   should be pinned. `doorbell status` shows `handoff` per agent (`last_ok`, `last_failure`,
-  `last_failure_reason`; kept in memory, cleared when the daemon restarts).
+  `last_failure_reason`; kept in the database, so it survives a daemon restart).
 
 ### Changed
 
@@ -32,6 +32,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - `doorbell register` flags (`--resume`, `--idle-ttl`, `--max-catchup`, `--on-manual-reply`) are
   saved in the agent folder (`register.yaml`), so a later plain `register` no longer resets them.
   An explicit flag wins.
+- The `handoff` health shown by `doorbell status` is stored in the database, so a daemon restart
+  no longer loses it.
 
 ## [0.4.3] - 2026-11-23
 

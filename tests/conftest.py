@@ -73,13 +73,18 @@ class Env:
         until(lambda: self.endpoint.exists() and self.call("status"), 15, "daemon endpoint")
         return self
 
-    def stop(self):
+    def stop_daemon(self):
+        """Stop the daemon, keeping the state folder (start() brings it back)."""
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
                 self.proc.wait(10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        self.endpoint.unlink(missing_ok=True)
+
+    def stop(self):
+        self.stop_daemon()
         self.mock.stop()
         shutil.rmtree(self.home, ignore_errors=True)
 

@@ -441,7 +441,8 @@ and macOS, `%LOCALAPPDATA%\doorbell` on Windows (override with `DOORBELL_HOME`).
 `identities`, `agents`, `conv` (cursor and cadence per conversation), `detect_state` (sweep watermark, Socket Mode setting), `thread_watch`,
 `messages` (7-day cache), `items`, `item_msgs`, `deliveries`, `users_cache`,
 `usergroups_cache`, `api_calls` (24h), `audit`, and for sending `sender` (the sealed token),
-`grants`, `send_requests`, `drafts` and `sent`. The schema is in `doorbell/store.py`. Credentials files from `doorbell login` are in `credentials/` in the state folder (mode 600).
+`grants`, `send_requests`, `drafts` and `sent`. The schema is in `doorbell/store.py`; a database
+from an older version gets the new columns added when the daemon opens it. Credentials files from `doorbell login` are in `credentials/` in the state folder (mode 600).
 
 ## 11. Failure behaviour
 

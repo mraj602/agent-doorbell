@@ -299,3 +299,22 @@ def test_handoff_sends_each_batch_once(make_env, tmp_path):
     finally:
         p.terminate()
         p.communicate(timeout=15)
+
+
+def test_handoff_health_survives_a_restart_and_old_databases_get_the_column(make_env, tmp_path):
+    import sqlite3
+    env = make_env()
+    env.add_identity()
+    env.register({"dms": "none"}, name="h")
+    env.stop_daemon()
+    db = sqlite3.connect(env.home / "doorbell.db")
+    db.execute("ALTER TABLE agents DROP COLUMN handoff_json")   # a database from 0.4.3
+    db.execute("ALTER TABLE agents DROP COLUMN sub_file")
+    db.commit()
+    db.close()
+    env.start()
+    assert "handoff" not in env.agent("h")
+    env.call("handoff_report", name="h", ok=False, reason="exit 3: nobody")
+    env.stop_daemon()
+    env.start()
+    assert env.agent("h")["handoff"]["last_failure_reason"] == "exit 3: nobody"

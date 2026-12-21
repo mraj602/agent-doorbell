@@ -70,6 +70,8 @@ def connect(path):
     cols = {r[1] for r in db.execute("PRAGMA table_info(agents)")}
     if "sub_file" not in cols:   # 0.5: the file `register` read, which `sub` keeps up to date
         db.execute("ALTER TABLE agents ADD COLUMN sub_file TEXT")
+    if "handoff_json" not in cols:   # 0.5: the dispatcher's last handoff ok/failure
+        db.execute("ALTER TABLE agents ADD COLUMN handoff_json TEXT")
     return db
 
 

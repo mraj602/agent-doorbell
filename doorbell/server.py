@@ -46,7 +46,7 @@ async def handle(d, reader, writer):
 def agent_dict(d, a):
     counts = {r["state"]: r["n"] for r in d.q("SELECT state, count(*) n FROM items WHERE agent_id=? GROUP BY state",
                                              a["id"])}
-    return {**({"handoff": d.handoff_health[a["name"]]} if a["name"] in d.handoff_health else {}),
+    return {**({"handoff": json.loads(a["handoff_json"])} if a["handoff_json"] else {}),
             "name": a["name"], "identity": a["identity"], "status": a["status"],
             "waiters": d.waiters.get(a["id"], 0), "last_seen": a["last_seen"],
             "idle_ttl": a["idle_ttl"], "resume_policy": a["resume_policy"], "floor_ts": a["floor_ts"],
@@ -472,13 +472,18 @@ async def op_log(d, req):
 
 
 async def op_handoff_report(d, req):
-    """A dispatcher says how its last handoff went. Kept in memory (a daemon restart clears it)."""
-    h = d.handoff_health.setdefault(req["name"], {"last_ok": None, "last_failure": None, "last_failure_reason": None})
+    """A dispatcher says how its last handoff went."""
+    a = d.q1("SELECT id, handoff_json FROM agents WHERE name=?", req["name"])
+    if not a:
+        return {}
+    h = json.loads(a["handoff_json"] or "null") or \
+        {"last_ok": None, "last_failure": None, "last_failure_reason": None}
     now = time.time()
     if req.get("ok"):
         h["last_ok"] = now
     else:
         h["last_failure"], h["last_failure_reason"] = now, str(req.get("reason") or "")[:500]
+    d.db.execute("UPDATE agents SET handoff_json=? WHERE id=?", (json.dumps(h), a["id"]))
     return {}
 
 
