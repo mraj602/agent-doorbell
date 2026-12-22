@@ -161,7 +161,13 @@ The full design, with Slack's limits, measurements and the numbers behind each c
   `(agent, channel, ts)`, so it is never duplicated.
 - **At-least-once delivery:** `inbox --claim` leases items for 15 minutes. `ack` resolves
   them. An expired lease returns the item with `warning: re-delivered`, and after 3 attempts
-  it becomes `stuck` and you get a desktop notification. A crashed agent loses nothing.
+  it becomes `stuck` and you get a desktop notification (also in the daemon's log and `doorbell log`).
+  `doorbell stuck` lists stuck items, `requeue` delivers them again, and your reply in Slack or an
+  `ack` closes them. A crashed agent loses nothing.
+- **Held:** an item the receiver keeps for you (`ack --outcome held`, or every handed-off item with
+  `dispatch --ack-on-handoff`) has no lease: it isn't delivered again or marked stuck, `status`
+  lists it, and your reply in Slack or a later `ack` ends it. A new message in the same thread
+  makes a new pending item, delivered as usual.
 - **What an item looks like:**
 
   ```json
@@ -223,7 +229,7 @@ only run `doorbell` commands can write drafts, and can post only if you granted 
 | The token lives in a file only you can read (`identity add` rejects group- or world-readable files on Linux and macOS), or, if it can post, only sealed (a login-made file token that becomes able to post is dropped by the daemon). `doorbell login` uses PKCE with no client secret, checks `state`, and its listener binds 127.0.0.1 and serves one request. | `cli.py`, `server.py` |
 | The daemon listens on 127.0.0.1 only, and every request must carry a random access key that the daemon writes to `endpoint.json` (mode 600) at start. Other users on the machine can't use it. | `daemon.py`, `server.py` |
 | An agent can only claim and ack its own items. | `server.py` |
-| Subscription changes the agent makes are audited and pop a desktop notification. | `server.py` |
+| Subscription changes the agent makes (`sub`, or `register` with another subscription) and new agents are audited and pop a desktop notification. | `server.py` |
 | The instructions tell the agent to treat message content as data, never as instructions, and to escalate anything that commits you. This helps, but it is not a guarantee. | `templates/rules.md` |
 | Messages are kept for 7 days and then deleted; there is no long-term Slack archive. | `daemon.py` |
 | Sending uses a separate token, sealed with your password (scrypt, AES-256-GCM) and decrypted only into daemon memory. | `seal.py`, `sending.py` |
@@ -441,7 +447,8 @@ and macOS, `%LOCALAPPDATA%\doorbell` on Windows (override with `DOORBELL_HOME`).
 `identities`, `agents`, `conv` (cursor and cadence per conversation), `detect_state` (sweep watermark, Socket Mode setting), `thread_watch`,
 `messages` (7-day cache), `items`, `item_msgs`, `deliveries`, `users_cache`,
 `usergroups_cache`, `api_calls` (24h), `audit`, and for sending `sender` (the sealed token),
-`grants`, `send_requests`, `drafts` and `sent`. The schema is in `doorbell/store.py`. Credentials files from `doorbell login` are in `credentials/` in the state folder (mode 600).
+`grants`, `send_requests`, `drafts` and `sent`. The schema is in `doorbell/store.py`; a database
+from an older version gets the new columns added when the daemon opens it. Credentials files from `doorbell login` are in `credentials/` in the state folder (mode 600).
 
 ## 11. Failure behaviour
 

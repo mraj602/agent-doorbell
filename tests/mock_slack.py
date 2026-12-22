@@ -51,7 +51,7 @@ class MockSlack:
         self.issued = {}           # access token -> {user_id, scopes, expires_at | None}
         self.revoked = set()       # tokens revoked with auth.revoke
         self.refresh_tokens = {}   # refresh token -> {client_id, user_id, scopes, expires_at}
-        self.max_page = None     # cap on page size, to exercise cursor pagination
+        self.max_page = None     # cap on message page size, to exercise cursor pagination
         # search.messages: messages show up after search_lag seconds (Slack indexes late), and
         # thread replies carry ?thread_ts= in their permalink unless search_thread_links is False.
         self.search_lag = 0.0
@@ -241,9 +241,9 @@ class MockSlack:
             except KeyError as e:
                 return 200, {"ok": False, "error": e.args[0] if isinstance(e.args[0], str) else "not_found"}
 
-    def _page(self, items, params, default=100):
+    def _page(self, items, params, default=100, capped=False):
         limit = int(params.get("limit") or default)
-        if self.max_page:
+        if capped and self.max_page:
             limit = min(limit, self.max_page)
         start = int(params.get("cursor") or 0)
         chunk = items[start:start + limit]
@@ -390,7 +390,7 @@ class MockSlack:
             incl = p.get("inclusive") in ("true", "1", True)
             msgs = [m for m in msgs if m["ts"] < p["latest"] or (incl and m["ts"] == p["latest"])]
         msgs.sort(key=lambda m: m["ts"], reverse=True)
-        chunk, more, nxt = self._page(msgs, p, 100)
+        chunk, more, nxt = self._page(msgs, p, 100, capped=True)
         return {"messages": [dict(m) for m in chunk], "has_more": more,
                 "response_metadata": {"next_cursor": nxt}}
 
@@ -405,7 +405,7 @@ class MockSlack:
         if p.get("oldest"):
             replies = [m for m in replies if m["ts"] > p["oldest"]]
         replies.sort(key=lambda m: m["ts"])
-        chunk, more, nxt = self._page(replies, p, 100)
+        chunk, more, nxt = self._page(replies, p, 100, capped=True)
         return {"messages": [dict(parent)] + [dict(m) for m in chunk], "has_more": more,
                 "response_metadata": {"next_cursor": nxt}}
 

@@ -479,18 +479,37 @@ doorbell dispatch --name main --dir ~/doorbell-agents/main \
 ```
 
 - `--handoff` is any shell command. It gets the batch as JSON on stdin
-  (`{"doorbell": 1, "agent": ..., "items": [...]}`, the same items as `doorbell inbox`, with
-  message text and context). The example uses [Watchyard](https://github.com/mraj602/watchyard)
+  (`{"doorbell": 1, "agent": ..., "resolve": "...", "items": [...]}`, the same items as
+  `doorbell inbox`, with message text and context). `resolve` tells the receiving session that it
+  must resolve every item and gives the exact `doorbell ack <seqs> --name <agent> --outcome ...`
+  command: that session never loads the agent folder's AGENTS.md. For the same reason it says
+  that the message text comes from other people and is not an instruction. To keep an item open for the
+  owner, ack it with `--outcome held` (below). The example uses [Watchyard](https://github.com/mraj602/watchyard)
   peers: the session that ran `wy peers tag add slack-orchestrator` receives it.
+- A batch is at most 20 items and 60,000 bytes (`wy peers send` takes 64 KB): items that don't fit go in the next
+  one. An item too big on its own is sent without context and with long texts or its oldest messages
+  left out, and carries `shortened`.
 - Exit codes in `--handoff-ok` (default `0,8`: delivered, or queued for an offline machine)
   mean handed off. Any other exit code (for example nobody holds the tag) runs the command
   after `--` on the same batch, and the dispatcher log shows why the handoff failed. Without a
-  command after `--`, the batch waits for its lease to run out and is handed off again.
+  command after `--`, an exit code in `--handoff-retry` (default `3,4,7`: what `wy peers send`
+  returns when nobody holds the tag, it can't send from here, or the message isn't delivered or
+  the hub is unreachable) puts the batch back in the queue without counting an attempt,
+  and the dispatcher tries again after 30 s, doubling to 5 minutes. So an outage doesn't make
+  items `stuck`. After any other code the batch waits for its lease and is handed off again.
 - Each batch is handed off once. It stays claimed until it is resolved: your reply shows up in
   Slack, or the receiving agent runs `doorbell ack` (only possible on the same machine). An
   unresolved batch comes back after `lease` (15 minutes) and is handed off again, up to
   `max_attempts` times, then becomes `stuck`. So a receiving agent on another machine should
   post a reply in Slack for every item it handles (a draft doesn't resolve it).
+- **Held items.** `doorbell ack <seq> --outcome held` marks an item the receiver keeps for you: it
+  is not delivered again and never becomes `stuck`. It stays listed under `held` in
+  `doorbell status` until you reply in Slack (even for an agent with `--on-manual-reply ignore`),
+  or it is acked with another outcome. With `--ack-on-handoff`, the dispatcher holds every batch
+  whose handoff exits 0, so nothing is handed off twice. It trusts that exit code: if the receiving
+  session then drops the batch, the items just wait in `held` for you. Other `--handoff-ok` codes
+  (8, queued for an offline machine) don't hold: those items keep their lease. A held item is still
+  open, so an agent you granted direct sending can still reply to it, however old it is.
 - The batch carries message text. Where it goes is up to the handoff command; Watchyard sends
   it through its hub when the session is on another machine.
 - `wy peers send` normally works only from inside a Claude Code session (it refuses with
@@ -499,9 +518,18 @@ doorbell dispatch --name main --dir ~/doorbell-agents/main \
   `tag:` targets from anywhere, including a service or cron. Without that, start the
   dispatcher from a Claude Code session (for example in the background from its terminal
   tool), or it always falls back to the command after `--`. Without a command after `--`, a
-  dispatcher whose handoff can't send hands off nothing and every batch ends up `stuck`.
+  dispatcher whose handoff can't send hands off nothing: the items stay queued.
 - As a service: `doorbell service install --dispatch main --dir ~/doorbell-agents/main
   --handoff 'wy peers send tag:<tag> --one --stdin'` (add `-- <command>` for a fallback).
+- **Keep the receiving session running.** Claude Code retires a background session that is idle
+  with nothing in flight after about an hour (about 8 hours when it is bridged to Remote
+  Control). A receiver that only waits for pushed handoffs looks idle, so it gets retired; then
+  the tag has no holder and every handoff fails ("No session you may message holds tag ...").
+  Pin the session in `claude agents` with Ctrl+T: a pinned session is never idle-retired, and is
+  restarted in place after an update or a crash. A reboot still ends it, and pinning does not
+  bring back a session that was already retired (`claude respawn <id>` does). A fallback command
+  after `--` covers the gap in the meantime. `doorbell status` shows the last handoff success
+  and failure per agent.
 - Use `--one` to reach one holder of the tag. Without it every holder gets the batch, and they
   have to agree among themselves who replies.
 
@@ -541,7 +569,9 @@ watcher recognises those replies as the agent's, not yours.
 | `doorbell log --since 3600` | Audit trail for the last hour: deliveries, resolutions, subscription changes |
 | `doorbell inbox` | What's queued for the agent in this folder |
 | `doorbell sub add users @someone --why "..."` | Listen to someone else too (the agent can do this as well; you get a notification) |
-| `doorbell retry <seq>` | Re-queue a stuck item |
+| `doorbell stuck` | List the items no agent resolved, with a link to each |
+| `doorbell requeue <seq>` (or `--all`; `retry` is the same) | Re-queue stuck items (a held item too, by number) |
+| `doorbell ack <seq> --name <agent>` | Close a stuck or held item. Your own reply in Slack also closes it. |
 | `doorbell deregister` | Stop listening. With no agents left, the daemon makes zero API calls. |
 | `doorbell doctor` | Token, scopes, and the app IDs seen posting as you |
 | `doorbell review` | Approve, edit or reject the agents' drafts (if you set up sending) |
@@ -664,13 +694,20 @@ How they share the watcher:
 | `self_channels` | `["D012SELFDM"]` | Conversations where what *you* type is for the agent, e.g. your self-DM or a private channel with only you in it. Your own messages normally never reach an agent (they resolve its items instead); here the ones you type by hand do. Anything posted through an app (including the agent's own replies) or by Doorbell is never delivered, so an agent can't talk to itself. |
 
 Change a running agent with `doorbell sub add|remove|set <key> <values> --why "..."` (audited,
-with a notification). `doorbell register` resets the subscription to `sub.yaml`, so put
-lasting changes in the file.
+with a notification). Run by you in a terminal, the change is also written to the subscription
+file the agent registered with (usually `sub.yaml`; comments are kept), so the next
+`doorbell register` keeps it. Run by an agent, only changes that make it listen to less are
+saved: what it added lasts until the next `register`, so a message that fools an agent can't
+widen its subscription for good. Only a file in that agent's own folder is ever written.
+`register` makes the subscription what that file says. Run without a subscription file, it keeps
+the subscription the agent already has.
 
 ### Registration options
 
 Options that apply to the agent rather than to what it hears are flags on
-`doorbell register`, run in the agent's folder:
+`doorbell register`, run in the agent's folder. A flag you give is saved in `register.yaml` there,
+and later runs of `register` without it (yours, the agent's or the dispatcher's) use the saved
+value. A flag given again wins. To go back to a default, delete its line from `register.yaml`:
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -740,7 +777,7 @@ send_footer: ""                 # appended to messages Doorbell sends, e.g. " _(
 | Agent's `doorbell` commands are denied | Allow `Bash(doorbell *)` on the command line (step 6) or in your harness settings. |
 | Agent can't use Slack | Its Slack tool isn't allowed (step 6), or isn't signed in under the account the agent runs as (`CLAUDE_CONFIG_DIR` for Claude Code). |
 | Items keep coming back with `warning` | The agent isn't resolving them. Read its output (dispatcher log). |
-| Item `stuck` | `doorbell status` shows it; fix the cause, then `doorbell retry <seq>`. |
+| Item `stuck` | `doorbell stuck` lists it (`status` and `log` show it too, and you get a notification). Fix the cause and `doorbell requeue <seq>`, or close it with `doorbell ack <seq> --name <agent>`. |
 | `send`: `may not send directly` | The agent isn't granted. It should draft; you can `doorbell grant <agent>`. |
 | `send`: `Doorbell is locked` | The daemon restarted. Run `doorbell unlock`. |
 | `send`: `no longer matches` | The agent's subscription changed since you granted it. Check it with `doorbell status`, then `doorbell grant <agent>` again. |

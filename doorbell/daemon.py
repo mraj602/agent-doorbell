@@ -46,6 +46,7 @@ class Daemon:
         if self.db.execute("UPDATE identities SET status='locked' WHERE mode='sealed' AND status='ok'").rowcount:
             self.notify_desktop("Doorbell restarted and is locked; watching resumes when you run: doorbell unlock")
         self.sending_to = set()        # (identity, channel) while a post is in flight
+        self.stopping = False          # SIGTERM came: no new posts
         self.send_lock = asyncio.Lock()      # one send at a time: checks and the post are atomic
         self.password_lock = asyncio.Lock()  # one password check at a time (scrypt is 64 MB each)
         self.cred_lock = asyncio.Lock()      # one change to sealed credentials at a time (renewal included)
@@ -606,7 +607,8 @@ class Daemon:
         by_agent = m.get("app_id") in self.cfg["agent_app_ids"] or self.sent_by_doorbell(identity, ch, m)
         key = self.thread_key(m)
         rows = self.q("SELECT i.*, a.on_manual_reply, a.name FROM items i JOIN agents a ON a.id=i.agent_id "
-                      "WHERE a.identity=? AND i.channel=? AND i.state IN ('pending','claimed') AND i.last_ts < ?",
+                      "WHERE a.identity=? AND i.channel=? AND i.state IN ('pending','claimed','held','stuck') "
+                      "AND i.last_ts < ?",
                       identity, ch, m["ts"])
         for it in rows:
             if it["agent_id"] in skip_agents:
@@ -616,8 +618,18 @@ class Daemon:
                 continue
             if by_agent:
                 self.resolve(it["seq"], "replied", "observed: sent through an agent app")
-            elif it["on_manual_reply"] == "defer":
+            elif it["on_manual_reply"] == "defer" or it["state"] in ("held", "stuck"):   # waiting on the owner
                 self.resolve(it["seq"], "owner_replied", "observed: typed by owner")
+
+    def hold(self, seq, note=None):
+        """The receiver keeps an item for the owner: no lease, so it isn't delivered again or
+        marked stuck. It stays open until the owner replies in Slack or it is acked."""
+        if self.db.execute("UPDATE items SET state='held', note=?, lease_until=NULL, updated_at=? "
+                           "WHERE seq=? AND state NOT IN ('done','held')", (note, time.time(), seq)).rowcount:
+            a = self.q1("SELECT a.name FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.seq=?", seq)
+            store.audit(self.db, "held", a["name"] if a else None, seq=seq, note=note)
+            return True
+        return False
 
     def resolve(self, seq, outcome, note=None):
         it = self.q1("SELECT * FROM items WHERE seq=?", seq)
@@ -667,16 +679,23 @@ class Daemon:
     def lifecycle(self):
         now = time.time()
         cfg = self.cfg
+        stuck = {}   # agent name -> seqs that just became stuck
         for it in self.q("SELECT i.*, a.name FROM items i JOIN agents a ON a.id=i.agent_id "
                          "WHERE i.state='claimed' AND i.lease_until < ?", now):
             if it["attempts"] >= cfg["max_attempts"]:
                 self.db.execute("UPDATE items SET state='stuck', updated_at=? WHERE seq=?", (now, it["seq"]))
-                self.notify_desktop(f"{it['name']}: item {it['seq']} stuck after {it['attempts']} attempts")
+                store.audit(self.db, "stuck", it["name"], seq=it["seq"], attempts=it["attempts"])
+                stuck.setdefault(it["name"], []).append(it["seq"])
             else:
                 self.db.execute("UPDATE items SET state='pending', lease_until=NULL, updated_at=? WHERE seq=?",
                                 (now, it["seq"]))
                 store.audit(self.db, "redeliver", it["name"], seq=it["seq"], attempt=it["attempts"] + 1)
                 self.wake(it["agent_id"])
+        for name, seqs in stuck.items():
+            msg = (f"{name}: item(s) {', '.join(map(str, seqs))} stuck (not resolved after "
+                   f"{cfg['max_attempts']} attempts). See: doorbell stuck")
+            print(f"doorbelld: {msg}", file=sys.stderr, flush=True)
+            self.notify_desktop(msg)
         for a in self.q("SELECT * FROM agents"):
             waiting = self.waiters.get(a["id"], 0) > 0
             if a["status"] in LIVE:
@@ -873,8 +892,29 @@ class Daemon:
         write_private(config.ENDPOINT, json.dumps(
             {"port": srv.sockets[0].getsockname()[1], "key": self.key, "pid": os.getpid()}))
         store.audit(self.db, "daemon_start", pid=os.getpid())
-        async with srv:
-            await asyncio.gather(srv.serve_forever(), self.poll_loop(), self.lifecycle_loop())
+        # SIGTERM (how a service manager stops the daemon) sets an event that the loop sees between
+        # steps. Raising from the signal handler instead could hit anywhere inside asyncio, and the
+        # daemon then didn't exit.
+        stop = asyncio.Event()
+        try:
+            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
+        except NotImplementedError:   # Windows: stopping the process ends it at once
+            pass
+        tasks = [asyncio.ensure_future(t) for t in
+                 (srv.serve_forever(), self.poll_loop(), self.lifecycle_loop(), stop.wait())]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for t in done:
+                t.result()
+            # Let a post in flight finish (Slack calls time out after 30 s), so it is recorded: else its
+            # item would come back and be answered twice, or its draft would stay "sending" for good.
+            self.stopping = True
+            while self.sending_to:
+                await asyncio.sleep(0.05)
+        finally:
+            for t in tasks:
+                t.cancel()
+            srv.close()   # no wait_closed(): open `wait` connections are cancelled with their tasks
 
 
 def write_private(path, text):
@@ -897,18 +937,13 @@ def already_running():
         return False
 
 
-def _exit_on_sigterm(signum, frame):
-    raise SystemExit(0)
-
-
 def main():
     if already_running():
         # Exit 0: a service manager must not restart a second copy over and over.
         print(f"doorbelld is already running ({config.ENDPOINT})", file=sys.stderr)
         raise SystemExit(0)
-    # Service managers stop the daemon with SIGTERM; turn it into a normal exit so the endpoint
-    # file is removed and clients don't try a stale port.
-    signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    # A normal exit (see serve() for SIGTERM) removes the endpoint file, so clients don't try a
+    # stale port.
     try:
         asyncio.run(Daemon().serve())
     finally:

@@ -14,7 +14,8 @@ Operations that add or replace power (sender add and remove, unlock, grant, appr
 need the password. Operations that only take power away (lock, revoke, reject) don't.
 
 A grant is bound to the agent's registration and subscription: if either changes (re-register,
-`doorbell sub`, deregister), the grant stops working until the owner grants again. The daemon
+`doorbell sub`, deregister), the grant stops working until the owner grants again, also when
+the change is undone. The daemon
 can't tell which process is calling, so a grant works for any caller that names that agent;
 what it bounds is where messages can go.
 """
@@ -104,6 +105,13 @@ def grant_subject(a):
 def sign_grant(d, a, grant_key):
     d.db.execute("INSERT OR REPLACE INTO grants VALUES(?,?,?,?)",
                  (a["identity"], a["name"], seal.grant_mac(grant_key, a["identity"], grant_subject(a)), time.time()))
+
+
+def void_grant(d, a):
+    """The agent's registration or subscription changed: its grant ends for good. Without this,
+    changing the subscription back would revive the grant, and it would then cover items that
+    arrived while the agent listened to more than the owner granted."""
+    d.db.execute("UPDATE grants SET mac='' WHERE agent=?", (a["name"],))
 
 
 def slack_for(d, token):
@@ -436,7 +444,7 @@ async def open_item(d, req):
     """The open item an agent answers, and where the answer goes. Sending can only reach the
     conversation of an item the agent holds, never an arbitrary channel."""
     a = await d.touch(req["name"])
-    it = d.q1("SELECT * FROM items WHERE seq=? AND agent_id=? AND state IN ('pending','claimed')",
+    it = d.q1("SELECT * FROM items WHERE seq=? AND agent_id=? AND state IN ('pending','claimed','held')",
               int(req["seq"]), a["id"])
     if not it:
         raise ValueError(f"item {req['seq']} is not an open item of agent {a['name']}")
@@ -517,6 +525,8 @@ def check_granted(d, a):
 
 
 async def post_message(d, identity, token, agent, seq, channel, thread_ts, text, via):
+    if d.stopping:
+        raise ValueError("Doorbell is stopping; nothing was posted, try again when it is back")
     sl = slack_for(d, token)
     d.sending_to.add((identity, channel))
     try:

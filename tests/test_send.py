@@ -227,8 +227,7 @@ def test_passwd_keeps_grants_and_restart_locks(make_env):
     e.call("passwd", old_password=PW, password="new password 2")
     assert "wrong password" in err(e.call, "unlock", password=PW)
     # Restart: the token is only in memory, so Doorbell comes back locked.
-    e.proc.terminate()
-    e.proc.wait(30)
+    e.stop_daemon()
     e.start()
     assert e.call("status")["sending"][e.me] == {"unlocked": False, "granted": [name]}
     u = e.mock.add_user("ria")
@@ -239,6 +238,36 @@ def test_passwd_keeps_grants_and_restart_locks(make_env):
     e.call("unlock", password="new password 2")
     e.call("send", name=name, seq=it["seq"], text="pong")   # the grant survived the new password
     until(lambda: any(m["text"] == "pong" for m in e.mock.channels[dm]["messages"]), 5, "pong posted")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows stops the process without a signal")
+def test_a_post_in_flight_is_recorded_when_the_daemon_is_stopped(make_env):
+    import threading
+    import time
+    e = make_env()
+    e.add_identity()
+    prime(e)
+    e.mock.token_scopes[SENDER] = REQUIRED_SCOPES + ["chat:write"]
+    f = e.home / "sender"
+    f.write_text(SENDER + "\n")
+    f.chmod(0o600)
+    e.call("sender_add", token_file=str(f), password=PW)
+    name, dm, it = dm_item(e)
+    e.call("grant", agent=name, password=PW)
+    post = e.mock.m_chat_postMessage
+
+    def slow(p, scopes):
+        res = post(p, scopes)
+        time.sleep(1.5)
+        return res
+    e.mock.m_chat_postMessage = slow
+    t = threading.Thread(target=lambda: e.call("send", name=name, seq=it["seq"], text="once"))
+    t.start()
+    until(lambda: posted(e, dm), 10, "post in flight")
+    e.stop_daemon()
+    t.join(10)
+    assert e.db().execute("SELECT count(*) FROM sent").fetchone()[0] == 1
+    assert dict(e.db().execute("SELECT state, outcome FROM items").fetchone()) == {"state": "done", "outcome": "replied"}
 
 
 def test_own_send_is_not_counted_as_owner_reply(s):
@@ -294,6 +323,30 @@ def test_grant_stops_working_when_the_subscription_changes(s):
     assert "no longer matches" in err(s.call, "send", name=name, seq=it["seq"], text="x")
     s.call("grant", agent=name, password=PW)
     s.call("send", name=name, seq=it["seq"], text="ok now")
+
+
+@pytest.mark.parametrize("how", ["sub", "register"])
+def test_undoing_a_subscription_change_does_not_revive_the_grant(s, how):
+    pal, stranger = s.mock.add_user("pal"), s.mock.add_user("stranger")
+    dm = s.mock.add_dm(stranger)
+    narrow = {"dms": "followed", "users": [pal]}
+    name = s.register(narrow)
+    s.call("grant", agent=name, password=PW)
+    if how == "sub":
+        s.call("sub", name=name, action="add", key="users", values=[stranger])
+    else:
+        s.call("register", name=name, sub={"dms": "followed", "users": [pal, stranger]})
+    s.settle(dm)
+    s.mock.post(dm, "hi", user=stranger)
+    it = s.wait_items(name, claim=True)[0]
+    s.call("ack", name=name, seqs=[it["seq"]], outcome="held")   # no lease: it would stay sendable
+    if how == "sub":
+        s.call("sub", name=name, action="remove", key="users", values=[stranger])
+    else:
+        s.call("register", name=name, sub=narrow)
+    assert s.agent(name)["sub"] == narrow
+    assert "no longer matches" in err(s.call, "send", name=name, seq=it["seq"], text="x")
+    assert posted(s, dm) == []
 
 
 def test_reregistering_or_deregistering_drops_the_grant(s):

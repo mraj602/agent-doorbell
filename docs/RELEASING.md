@@ -21,7 +21,9 @@ them, which is only for emergencies and for the time Actions is unavailable.
 1. On PyPI, open the project → **Manage → Publishing → Add a new publisher → GitHub**: owner
    `mraj602`, repository `agent-doorbell`, workflow `release.yml`, environment `pypi`.
 2. On GitHub, create the environment `pypi` (Settings → Environments), optionally with
-   yourself as required reviewer.
+   yourself as required reviewer. Then add the repository variable `PYPI_TRUSTED_PUBLISHER` with
+   the value `true` (Settings → Secrets and variables → Actions → Variables). Without it the PyPI
+   job is skipped with a notice, and the GitHub Release is still made.
 3. Enable GitHub Pages with source **GitHub Actions** (Settings → Pages) for `site/`.
 
 ## Every release
@@ -33,7 +35,8 @@ them, which is only for emergencies and for the time Actions is unavailable.
 3. Open a pull request from `dev` to `main` and merge it once CI is green.
 4. Tag `main` and push the tag: `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`.
 5. `release.yml` checks the tag matches the version, builds the sdist and wheel, creates the
-   GitHub Release with the changelog section, and publishes to PyPI.
+   GitHub Release with the changelog section, and publishes to PyPI (when
+   `PYPI_TRUSTED_PUBLISHER` is `true`).
 6. Check: `pipx install agent-doorbell==X.Y.Z` in a clean environment, and
    `claude plugin marketplace update agent-doorbell` shows the new plugin version.
 

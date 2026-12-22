@@ -1,9 +1,7 @@
 """Which Slack messages land in an agent's queue."""
-import time
-
 import pytest
 
-from conftest import until
+from conftest import clock_past, until
 
 
 def texts(item):
@@ -145,8 +143,7 @@ def test_my_own_messages_are_not_queued(env, alice):
 
 def test_messages_before_registration_are_not_delivered(env, alice):
     ch = env.mock.add_channel("p1")
-    env.mock.post(ch, "old news", user=alice)
-    time.sleep(0.05)
+    clock_past(env.mock.post(ch, "old news", user=alice))
     name = env.register({"dms": "none", "everyone_in": [ch]})
     env.mock.post(ch, "fresh news", user=alice)
     env.wait_items(name)
@@ -246,13 +243,11 @@ def test_first_message_of_a_new_dm_is_delivered(env, alice):
 
 def test_first_read_skips_history_from_before_watching(env, alice):
     dm = env.mock.add_dm(alice)
-    env.mock.post(dm, "old news", user=alice)
-    import time
-    time.sleep(0.05)
+    clock_past(env.mock.post(dm, "old news", user=alice))
     name = env.register({"dms": "all"})
     env.mock.post(dm, "fresh", user=alice)
     items = env.wait_items(name)
-    time.sleep(0.5)
+    env.settle(dm)
     assert [m["text"] for it in env.items(name) for m in it["messages"]] == ["fresh"]
     assert items
 

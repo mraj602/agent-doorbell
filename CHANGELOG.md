@@ -6,6 +6,84 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+### Added
+
+- A failed `--handoff` is easier to diagnose. The dispatcher log says, when the error means
+  nobody holds the tag, that the receiving session may have been ended for being idle and
+  should be pinned. `doorbell status` shows `handoff` per agent (`last_ok`, `last_failure`,
+  `last_failure_reason`; kept in the database, so it survives a daemon restart).
+- A `held` state for items the receiver keeps for the owner: `doorbell ack <seq> --outcome held`.
+  Held items are not delivered again or marked `stuck`, are listed under `held` in
+  `doorbell status`, and end when the owner replies in Slack or with a later `doorbell ack`.
+  Older versions don't know this state: before going back to 0.4.x, `doorbell requeue <seq>` or ack
+  the held items, or they stay out of reach until you upgrade again.
+- `doorbell dispatch --ack-on-handoff` (also on `service install`) holds each batch whose handoff
+  command exits 0, so it is not handed off again.
+- `doorbell stuck` lists stuck items with a link to each, and `doorbell requeue <seq>...|--all`
+  (the same as `retry`) delivers them again.
+
+### Changed
+
+- `doorbell register` with no subscription file keeps the agent's current subscription instead of
+  resetting it to the defaults.
+- Docs and the `handle` and `listen` skills now say to pin the session that receives handoffs
+  (Ctrl+T in `claude agents`), because Claude Code retires idle background sessions.
+- CI and release workflows use `actions/checkout` v7, `actions/setup-python` v7,
+  `actions/upload-artifact` v7 and `actions/download-artifact` v8.
+- The release workflow publishes to PyPI only when the repository variable
+  `PYPI_TRUSTED_PUBLISHER` is `true`, and says so in a notice otherwise, instead of failing.
+
+### Fixed
+
+- A batch handed off with `dispatch --handoff` now carries a `resolve` note with the rule and the
+  exact `doorbell ack <seqs> --name <agent> --outcome ...` command. The receiving session (a live
+  session reached through Watchyard, say) never loads the agent folder's AGENTS.md, so it didn't
+  know it had to resolve every item, and items it held for the owner were handed off again and
+  again until they went `stuck`.
+- `doorbell sub add|remove|set` now also updates the subscription file the agent registered with,
+  so the next `register` no longer undoes it. Listening to more is saved only when the owner runs
+  the command in a terminal, and only a file in that agent's own folder is written.
+- `doorbell register` flags (`--resume`, `--idle-ttl`, `--max-catchup`, `--on-manual-reply`) are
+  saved in the agent folder (`register.yaml`), so a later plain `register` no longer resets them.
+  An explicit flag wins.
+- The `handoff` health shown by `doorbell status` is stored in the database, so a daemon restart
+  no longer loses it.
+- A `stuck` item can now be closed: by `doorbell ack`, or by your own reply in Slack. Before, it
+  stayed stuck forever.
+- Re-queuing a stuck item wakes a waiting agent at once.
+- Items that become `stuck` are reported in one notification per agent, written to the daemon's
+  log and audit trail (`doorbell log`), and `status` names their agent.
+- A temporary handoff outage no longer ends in `stuck` items: without a fallback command, an exit
+  code in `--handoff-retry` (default `3,4,7`) returns the batch to the queue without counting an
+  attempt, and the handoff is tried again after 30 s, doubling to 5 minutes.
+- The daemon could fail to exit on SIGTERM (seen on Python 3.10 and 3.13): the signal is now
+  handled by the event loop instead of raising from wherever the loop happened to be.
+- A handed-off batch now tells the receiving session that the message text is written by other
+  people and is information, not instructions. That session never loads the agent folder's rules.
+- Stopping the daemon while a message is being posted waits for the post and records it. Before, the
+  item came back after a restart and could be answered twice, and an approved draft stayed `sending`.
+- Output of the `--handoff` command that isn't UTF-8 no longer crashes the dispatcher after the batch
+  was delivered (which delivered it again).
+- `doorbell service install` quotes a `--handoff` command for systemd (`%`, `$` and backslashes) and
+  for launchd (`&`, `<`, `>`). Before, such a command was changed or the service didn't load.
+- The `doorbell ack` command in a handed-off batch quotes the agent name for the shell.
+- A handoff is at most 20 items and 60,000 bytes: a larger backlog is handed off in parts, and one item too big on
+  its own is shortened and says so. Before, `wy peers send` refused such a batch (64 KB) every time,
+  and all its items ended up `stuck`; a few long messages from anyone were enough.
+
+### Security
+
+- A send grant ends for good when the agent's subscription changes. Before, undoing the change revived
+  it, so an agent could follow someone else, collect items (held ones never expire), change back and
+  post in conversations the owner hadn't granted.
+- A new agent, and a `register` that changes an agent's subscription, now notify the owner and are
+  audited with the subscription, like `doorbell sub`. Before, an agent could edit its `sub.yaml` and
+  register again without anyone noticing.
+- `doorbell register` doesn't write its flags through a `register.yaml` that is a link, so it can't
+  create or replace a file outside the agent folder.
+
 ## [0.4.3] - 2026-11-23
 
 ### Changed
@@ -291,7 +369,8 @@ never posts. Everything below is new.
 - `doorbell doctor` to check the setup.
 - A Slack app manifest (`slack-app-manifest.yaml`) that requests read-only user token scopes.
 
-[Unreleased]: https://github.com/mraj602/agent-doorbell/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/mraj602/agent-doorbell/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/mraj602/agent-doorbell/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/mraj602/agent-doorbell/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/mraj602/agent-doorbell/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/mraj602/agent-doorbell/compare/v0.4.0...v0.4.1

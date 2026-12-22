@@ -67,6 +67,11 @@ def connect(path):
     for table in ("conv", "thread_watch"):   # 0.4: when a conversation or thread stops being hot
         if "hot_until" not in {r[1] for r in db.execute(f"PRAGMA table_info({table})")}:
             db.execute(f"ALTER TABLE {table} ADD COLUMN hot_until REAL DEFAULT 0")
+    cols = {r[1] for r in db.execute("PRAGMA table_info(agents)")}
+    if "sub_file" not in cols:   # 0.5: the file `register` read, which `sub` keeps up to date
+        db.execute("ALTER TABLE agents ADD COLUMN sub_file TEXT")
+    if "handoff_json" not in cols:   # 0.5: the dispatcher's last handoff ok/failure
+        db.execute("ALTER TABLE agents ADD COLUMN handoff_json TEXT")
     return db
 
 

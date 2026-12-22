@@ -7,17 +7,20 @@ import os
 import platform
 import shlex
 import shutil
+import string
 import subprocess
 import sys
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from .agentkit import doorbell_argv
 
 SYSTEMD_DIR = Path.home() / ".config/systemd/user"
 LAUNCHD_DIR = Path.home() / "Library/LaunchAgents"
+SYSTEMD_PLAIN = set(string.ascii_letters + string.digits + "_@+=:,./-")
 
 
-def units(dispatch, folder, command, handoff=None, handoff_ok=None):
+def units(dispatch, folder, command, handoff=None, handoff_ok=None, ack_on_handoff=False):
     exe = doorbell_argv()
     out = {"doorbelld": {"desc": "Agent Doorbell watcher (polls Slack only while agents are registered)",
                          "argv": exe + ["daemon"], "cwd": None, "after": None}}
@@ -31,7 +34,8 @@ def units(dispatch, folder, command, handoff=None, handoff_ok=None):
         exe_path = shutil.which(command[0]) if command else None
         if exe_path:
             command = [exe_path] + command[1:]
-        extra = (["--handoff", handoff] if handoff else []) + (["--handoff-ok", handoff_ok] if handoff_ok else [])
+        extra = (["--handoff", handoff] if handoff else []) + (["--handoff-ok", handoff_ok] if handoff_ok else []) \
+            + (["--ack-on-handoff"] if ack_on_handoff else [])
         out[f"doorbell-dispatch-{dispatch}"] = {
             "desc": f"Agent Doorbell dispatcher for agent {dispatch}",
             "argv": exe + ["dispatch", "--name", dispatch, "--dir", folder] + extra + (["--"] + command if command else []),
@@ -39,11 +43,21 @@ def units(dispatch, folder, command, handoff=None, handoff_ok=None):
     return out
 
 
+def systemd_quote(arg):
+    """One ExecStart argument. systemd isn't a shell: inside quotes it still expands %, $ and
+    backslash escapes, which a --handoff command may well contain."""
+    if arg and not set(arg) - SYSTEMD_PLAIN:
+        return arg
+    for a, b in (("\\", "\\\\"), ('"', '\\"'), ("\n", "\\n"), ("%", "%%"), ("$", "$$")):
+        arg = arg.replace(a, b)
+    return f'"{arg}"'
+
+
 def systemd_unit(u):
     lines = ["[Unit]", f"Description={u['desc']}", "After=network-online.target"]
     if u["after"]:
         lines += [f"After={u['after']}", f"Wants={u['after']}"]
-    lines += ["", "[Service]", "ExecStart=" + shlex.join(u["argv"])]
+    lines += ["", "[Service]", "ExecStart=" + " ".join(map(systemd_quote, u["argv"]))]
     if u["cwd"]:
         lines.append(f"WorkingDirectory={u['cwd']}")
     # The agent CLI (claude, codex, ...) is usually on the login shell's PATH, not systemd's.
@@ -53,15 +67,15 @@ def systemd_unit(u):
 
 
 def launchd_plist(label, u):
-    args = "".join(f"<string>{a}</string>" for a in u["argv"])
-    cwd = f"<key>WorkingDirectory</key><string>{u['cwd']}</string>" if u["cwd"] else ""
+    args = "".join(f"<string>{escape(a)}</string>" for a in u["argv"])
+    cwd = f"<key>WorkingDirectory</key><string>{escape(u['cwd'])}</string>" if u["cwd"] else ""
     log = Path.home() / f"Library/Logs/{label}.log"
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>{label}</string>
 <key>ProgramArguments</key><array>{args}</array>{cwd}
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>{os.environ.get('PATH', '')}</string></dict>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>{escape(os.environ.get('PATH', ''))}</string></dict>
 <key>LimitLoadToSessionType</key><array><string>Aqua</string><string>Background</string></array>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>StandardOutPath</key><string>{log}</string><key>StandardErrorPath</key><string>{log}</string>
@@ -156,14 +170,14 @@ def wait_for_daemon(seconds=15):
     return False
 
 
-def service(action, dispatch, folder, command, handoff=None, handoff_ok=None):
+def service(action, dispatch, folder, command, handoff=None, handoff_ok=None, ack_on_handoff=False):
     system = platform.system()
     if system == "Windows":
-        return service_windows(action, dispatch, folder, command, handoff, handoff_ok)
+        return service_windows(action, dispatch, folder, command, handoff, handoff_ok, ack_on_handoff)
     mac = system == "Darwin"
     if not mac and not shutil.which("systemctl"):
         raise SystemExit("error: no systemd found. Run `doorbell daemon` under your own supervisor instead.")
-    us = units(dispatch, folder, command, handoff, handoff_ok) if action != "uninstall" else \
+    us = units(dispatch, folder, command, handoff, handoff_ok, ack_on_handoff) if action != "uninstall" else \
         {"doorbelld": None, **({f"doorbell-dispatch-{dispatch}": None} if dispatch else {})}
     for name, u in us.items():
         if mac:
@@ -207,8 +221,8 @@ def service(action, dispatch, folder, command, handoff=None, handoff_ok=None):
             print("Tip: `loginctl enable-linger $USER` keeps user services running when you are logged out.")
 
 
-def service_windows(action, dispatch, folder, command, handoff=None, handoff_ok=None):
-    us = units(dispatch, folder, command, handoff, handoff_ok) if action != "uninstall" else \
+def service_windows(action, dispatch, folder, command, handoff=None, handoff_ok=None, ack_on_handoff=False):
+    us = units(dispatch, folder, command, handoff, handoff_ok, ack_on_handoff) if action != "uninstall" else \
         {"doorbelld": None, **({f"doorbell-dispatch-{dispatch}": None} if dispatch else {})}
     task_dir = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "doorbell" / "tasks"
     for name, u in us.items():

@@ -46,7 +46,8 @@ async def handle(d, reader, writer):
 def agent_dict(d, a):
     counts = {r["state"]: r["n"] for r in d.q("SELECT state, count(*) n FROM items WHERE agent_id=? GROUP BY state",
                                              a["id"])}
-    return {"name": a["name"], "identity": a["identity"], "status": a["status"],
+    return {**({"handoff": json.loads(a["handoff_json"])} if a["handoff_json"] else {}),
+            "name": a["name"], "identity": a["identity"], "status": a["status"],
             "waiters": d.waiters.get(a["id"], 0), "last_seen": a["last_seen"],
             "idle_ttl": a["idle_ttl"], "resume_policy": a["resume_policy"], "floor_ts": a["floor_ts"],
             "last_acked_ts": a["last_acked_ts"], "sub": json.loads(a["sub_json"] or "{}"), "items": counts}
@@ -112,23 +113,34 @@ def pick_identity(d, ident):
 
 async def op_register(d, req):
     ident = pick_identity(d, req.get("identity"))
-    sub = req.get("sub") or {}
+    a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
+    sub = req.get("sub")
+    if sub is None:   # no subscription file: keep what the agent already listens to
+        sub = json.loads(a["sub_json"] or "{}") if a else {}
     await validate_sub(d, ident, sub)
     cfg, now = d.cfg, time.time()
     fields = {
         "identity": ident, "sub_json": json.dumps(sub),
+        "sub_file": req.get("sub_file") or (a["sub_file"] if a else None),
         "resume_policy": req.get("resume") or "checkpoint",
         "idle_ttl": float(req.get("idle_ttl") or cfg["idle_ttl"]),
         "max_catchup": float(req.get("max_catchup") or cfg["max_catchup"]),
         "on_manual_reply": req.get("on_manual_reply") or "defer",
     }
+    if fields["on_manual_reply"] not in ("defer", "ignore"):
+        raise ValueError("on_manual_reply must be defer | ignore")
     if fields["resume_policy"] not in ("checkpoint", "now"):
         raise ValueError("resume must be checkpoint | now")
-    a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
+    a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])   # again: validation awaited
     if a:
         sets = ", ".join(f"{k}=?" for k in fields)
         d.db.execute(f"UPDATE agents SET {sets}, last_seen=? WHERE id=?", (*fields.values(), now, a["id"]))
-        store.audit(d.db, "register_update", req["name"])
+        if (ident, sub) != (a["identity"], json.loads(a["sub_json"] or "{}")):
+            sending.void_grant(d, a)
+            store.audit(d.db, "register_update", req["name"], sub=sub)
+            d.notify_desktop(f"{a['name']}: registered again with another subscription: {fields['sub_json']}")
+        else:
+            store.audit(d.db, "register_update", req["name"])
         a = await d.touch(req["name"])
         created = False
     else:
@@ -136,6 +148,7 @@ async def op_register(d, req):
                      ") VALUES(?,?,?,?,?," + ",".join("?" * len(fields)) + ")",
                      (req["name"], "detached", f"{now:.6f}", now, now, *fields.values()))
         store.audit(d.db, "register", req["name"], sub=sub)
+        d.notify_desktop(f"new agent {req['name']} registered, with subscription {fields['sub_json']}")
         a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
         created = True
     return {"created": created, "agent": agent_dict(d, a)}
@@ -172,6 +185,8 @@ async def op_sub(d, req):
     await validate_sub(d, a["identity"], sub)
     before = await d.poll_set(a["identity"], d.live_agents(a["identity"]))
     d.db.execute("UPDATE agents SET sub_json=? WHERE id=?", (json.dumps(sub), a["id"]))
+    if sub != json.loads(a["sub_json"] or "{}"):
+        sending.void_grant(d, a)
     # A newly followed conversation starts from now: no backfill of messages sent while unfollowed.
     # (Catch-up from a checkpoint is only for agents coming back from inactivity.)
     after = await d.poll_set(a["identity"], d.live_agents(a["identity"]))
@@ -181,7 +196,7 @@ async def op_sub(d, req):
                          (store.ts_now(), a["identity"], ch))
     store.audit(d.db, "sub_change", a["name"], key=key, action=action, values=values, why=req.get("why"))
     d.notify_desktop(f"{a['name']}: {action} {key} {values} — {req.get('why') or 'no reason given'}")
-    return {"sub": sub}
+    return {"sub": sub, "sub_file": a["sub_file"]}
 
 
 def open_counts(d, agent_id):
@@ -280,8 +295,12 @@ async def op_inbox(d, req):
     new = None
     if req.get("claim") and req.get("only_new"):
         # Just the items this call claims (for handing a batch off exactly once).
-        new = {r["seq"] for r in d.q("SELECT seq FROM items WHERE agent_id=? AND state='pending'", a["id"])}
-    if req.get("claim"):
+        # `limit`: the oldest ones only; the rest stay pending, and cost no Slack calls yet.
+        new = {r["seq"] for r in d.q("SELECT seq FROM items WHERE agent_id=? AND state='pending' ORDER BY seq LIMIT ?",
+                                     a["id"], int(req.get("limit") or -1))}
+        d.db.execute("UPDATE items SET state='claimed', attempts=attempts+1, lease_until=?, updated_at=? WHERE seq IN "
+                     "(%s)" % ",".join("?" * len(new)), (time.time() + d.cfg["lease"], time.time(), *new))
+    elif req.get("claim"):
         d.db.execute("UPDATE items SET state='claimed', attempts=attempts+1, lease_until=?, updated_at=? "
                      "WHERE agent_id=? AND state='pending'", (time.time() + d.cfg["lease"], time.time(), a["id"]))
     rows = d.q("SELECT * FROM items WHERE agent_id=? AND state IN ('pending','claimed') ORDER BY seq", a["id"])
@@ -297,7 +316,7 @@ async def op_ack(d, req):
     names = [req["name"]] if req.get("name") else None
     if req.get("name"):
         await d.touch(req["name"])
-    scope = "SELECT i.* FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.state IN ('pending','claimed')"
+    scope = "SELECT i.* FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.state IN ('pending','claimed','held','stuck')"
     args = []
     if names:
         scope += " AND a.name=?"
@@ -318,8 +337,23 @@ async def op_ack(d, req):
                 seqs.add(it["seq"])
     if names:   # an agent may only resolve its own items
         seqs &= {r["seq"] for r in d.q(scope, *args)}
+    if outcome == "held":
+        return {"acked": [], "held": [s for s in sorted(seqs) if d.hold(s, note)]}
     done = [s for s in sorted(seqs) if d.resolve(s, outcome, note)]
     return {"acked": done}
+
+
+async def op_release(d, req):
+    """A dispatcher gives back a batch nothing received: claimed items return to pending and the
+    claim is not counted as an attempt."""
+    a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
+    seqs = req.get("seqs") or []
+    if not a or not seqs:
+        return {"released": 0}
+    n = d.db.execute("UPDATE items SET state='pending', attempts=max(attempts-1, 0), lease_until=NULL, updated_at=? "
+                     "WHERE agent_id=? AND state='claimed' AND seq IN (%s)" % ",".join("?" * len(seqs)),
+                     (time.time(), a["id"], *seqs)).rowcount
+    return {"released": n}
 
 
 async def op_unresolved(d, req):
@@ -343,7 +377,11 @@ async def op_status(d, req):
         "poll_set": sorted(f"{i}:{c}" for i, c in d.polling),
         "identities": [identity_dict(d, r) for r in d.q("SELECT * FROM identities")],
         "agents": [agent_dict(d, a) for a in d.q("SELECT * FROM agents ORDER BY name")],
-        "stuck": [dict(r) for r in d.q("SELECT seq, agent_id, channel, attempts FROM items WHERE state='stuck'")],
+        "stuck": [dict(r) for r in d.q("SELECT i.seq, i.agent_id, a.name agent, i.channel, i.attempts, i.updated_at since "
+                                       "FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.state='stuck' "
+                                       "ORDER BY i.seq")],
+        "held": [dict(r) for r in d.q("SELECT i.seq, a.name agent, i.channel, i.updated_at since, i.note FROM items i "
+                                      "JOIN agents a ON a.id=i.agent_id WHERE i.state='held' ORDER BY i.seq")],
         **sending.sending_status(d),
     }
     if req.get("verbose"):
@@ -464,13 +502,56 @@ async def op_log(d, req):
     return {"log": [dict(r) for r in rows]}
 
 
+async def op_handoff_report(d, req):
+    """A dispatcher says how its last handoff went."""
+    a = d.q1("SELECT id, handoff_json FROM agents WHERE name=?", req["name"])
+    if not a:
+        return {}
+    h = json.loads(a["handoff_json"] or "null") or \
+        {"last_ok": None, "last_failure": None, "last_failure_reason": None}
+    now = time.time()
+    if req.get("ok"):
+        h["last_ok"] = now
+    else:
+        h["last_failure"], h["last_failure_reason"] = now, str(req.get("reason") or "")[:500]
+    d.db.execute("UPDATE agents SET handoff_json=? WHERE id=?", (json.dumps(h), a["id"]))
+    return {}
+
+
+async def op_stuck(d, req):
+    """Stuck items with enough to decide what to do with each. No Slack calls."""
+    rows = d.q("SELECT i.*, a.name agent, a.identity, c.name channel_name, c.kind, c.other_user, x.team_url "
+               "FROM items i JOIN agents a ON a.id=i.agent_id LEFT JOIN identities x ON x.user_id=a.identity "
+               "LEFT JOIN conv c ON c.identity=a.identity AND c.channel=i.channel "
+               "WHERE i.state='stuck' ORDER BY i.seq")
+    items = []
+    for r in rows:
+        who = d.q1("SELECT real_name, name FROM users_cache WHERE user_id=?", r["other_user"])
+        thread = r["thread_key"] if r["thread_key"] != "main" else None
+        items.append({"seq": r["seq"], "agent": r["agent"], "channel": r["channel"], "kind": r["kind"],
+                      "name": r["channel_name"], "with": (who["real_name"] or who["name"]) if who else None,
+                      "attempts": r["attempts"], "since": r["updated_at"],
+                      "permalink": permalink(r["team_url"] or "", r["channel"], r["last_ts"], thread)})
+    return {"items": items}
+
+
 async def op_retry(d, req):
-    n = d.db.execute("UPDATE items SET state='pending', attempts=0, lease_until=NULL WHERE state='stuck' AND seq IN (%s)"
-                     % ",".join("?" * len(req["seqs"])), req["seqs"]).rowcount
-    return {"requeued": n}
+    """Put stuck items (or, named by seq, held ones) back in the queue with their attempts reset."""
+    if req.get("all"):
+        rows = d.q("SELECT seq, agent_id FROM items WHERE state='stuck'")
+    else:
+        seqs = req.get("seqs") or []
+        rows = d.q("SELECT seq, agent_id FROM items WHERE state IN ('stuck','held') AND seq IN (%s)"
+                   % ",".join("?" * len(seqs)), *seqs)
+    for r in rows:
+        d.db.execute("UPDATE items SET state='pending', attempts=0, lease_until=NULL, updated_at=? WHERE seq=?",
+                     (time.time(), r["seq"]))
+        store.audit(d.db, "requeue", seq=r["seq"])
+        d.wake(r["agent_id"])
+    return {"requeued": len(rows)}
 
 
 OPS = {"identity_add": op_identity_add, "register": op_register, "deregister": op_deregister,
        "sub": op_sub, "inbox": op_inbox, "ack": op_ack, "unresolved": op_unresolved,
-       "status": op_status, "doctor": op_doctor, "log": op_log, "retry": op_retry, "socket": op_socket,
+       "status": op_status, "doctor": op_doctor, "log": op_log, "retry": op_retry, "stuck": op_stuck, "release": op_release, "handoff_report": op_handoff_report, "socket": op_socket,
        **sending.OPS}

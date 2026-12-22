@@ -1,5 +1,6 @@
 # Release: a tag vX.Y.Z builds the sdist and wheel, publishes a GitHub Release with both and the
-# matching CHANGELOG.md section, then publishes to PyPI in a separate job.
+# matching CHANGELOG.md section. Publishing to PyPI is a separate job, off until the repository
+# variable PYPI_TRUSTED_PUBLISHER is "true"; the GitHub Release never waits for it.
 name: release
 
 on:
@@ -13,10 +14,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
       - name: Build
@@ -46,7 +47,7 @@ jobs:
           if [ ! -s release-notes.md ]; then
             echo "No CHANGELOG.md section for $v; see the full changelog in the repository." > release-notes.md
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist
           path: |
@@ -59,7 +60,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: dist
       - name: Create the GitHub Release
@@ -72,9 +73,11 @@ jobs:
 
   # Needs the PyPI trusted publisher configured first: on pypi.org, add a (pending) publisher for
   # this repository with workflow release.yml and environment pypi. Also create a GitHub
-  # environment named pypi (optionally with required reviewers).
+  # environment named pypi (optionally with required reviewers). Then set the repository variable
+  # PYPI_TRUSTED_PUBLISHER=true (Settings > Secrets and variables > Actions > Variables).
   pypi:
     needs: build
+    if: vars.PYPI_TRUSTED_PUBLISHER == 'true'
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -82,9 +85,20 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: dist/
+
+  pypi-skipped:
+    needs: build
+    if: vars.PYPI_TRUSTED_PUBLISHER != 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Say why nothing went to PyPI
+        run: >-
+          echo "::notice title=PyPI publish skipped::The repository variable PYPI_TRUSTED_PUBLISHER is not
+          'true'. Set up the trusted publisher on pypi.org, then set the variable (docs/RELEASING.md)."

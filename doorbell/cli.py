@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, config
+from . import __version__, config, folder
 
 
 class DaemonDown(Exception):
@@ -187,7 +187,8 @@ def build_parser():
     a.add_argument("seqs", nargs="*", type=int)
     a.add_argument("--name")
     a.add_argument("--outcome", default="handled",
-                   help="replied | drafted | reacted | ignored | escalated | handled")
+                   help="replied | drafted | reacted | ignored | escalated | handled; held keeps the item "
+                        "open for the owner without redelivering it")
     a.add_argument("--note")
 
     ds = sp.add_parser("dispatch", help="headless runner: wait, run a command per batch, repeat")
@@ -202,6 +203,13 @@ def build_parser():
                          "needs `wy peers trust doorbell` (Watchyard 1.3.0+); otherwise it exits 4")
     ds.add_argument("--handoff-ok", default="0,8", metavar="CODES",
                     help="exit codes of --handoff that mean handed off (default 0,8)")
+    ds.add_argument("--handoff-retry", default="3,4,7", metavar="CODES",
+                    help="exit codes of --handoff that mean nothing received the batch: with no command after "
+                         "--, the items stay queued and are tried again without counting an attempt "
+                         "(default 3,4,7, the `wy peers send` ones)")
+    ds.add_argument("--ack-on-handoff", action="store_true",
+                    help="when --handoff exits 0, hold the batch: it isn't handed off again or marked stuck, "
+                         "and stays in `doorbell status` until the owner replies or it is acked")
     ds.add_argument("command", nargs="*", help="-- then the command to run")
 
     sv = sp.add_parser("service", help="install the daemon (and optionally a dispatcher) as a user service")
@@ -212,6 +220,7 @@ def build_parser():
                     "(see `doorbell dispatch --handoff`); the command after -- is then optional. For "
                     "`wy peers send` from a service, run `wy peers trust doorbell` once (Watchyard 1.3.0+)")
     sv.add_argument("--handoff-ok", metavar="CODES", help="exit codes of --handoff that mean handed off")
+    sv.add_argument("--ack-on-handoff", action="store_true", help="see `doorbell dispatch --ack-on-handoff`")
     sv.add_argument("command", nargs="*", help="-- then the dispatcher command")
 
     so = sp.add_parser("socket", help="owner: Socket Mode (Slack pushes messages) for an app only you use")
@@ -232,8 +241,10 @@ def build_parser():
     sp.add_parser("doctor", help="check the token, scopes and agent app IDs")
     sp.add_parser("log", help="audit trail").add_argument("--since", type=float, default=86400,
                                                          help="seconds back (default 1 day)")
-    rt = sp.add_parser("retry", help="re-queue stuck items")
-    rt.add_argument("seqs", nargs="+", type=int)
+    sp.add_parser("stuck", help="list the items no agent resolved (close one with `ack`, or `requeue` it)")
+    rt = sp.add_parser("requeue", aliases=["retry"], help="re-queue stuck (or held) items")
+    rt.add_argument("seqs", nargs="*", type=int)
+    rt.add_argument("--all", action="store_true", help="every stuck item")
 
     # ---- sending (optional): agents
     def text_args(x):
@@ -324,13 +335,15 @@ def run(args):
         return init_agent(args.dir, name=args.name, owner=args.owner, force=args.force)
     if c == "dispatch":
         from .runner import dispatch
-        ok = {int(c) for c in args.handoff_ok.split(",") if c.strip()}
+        ok, retry = ({int(c) for c in codes.split(",") if c.strip()}
+                     for codes in (args.handoff_ok, args.handoff_retry))
         return dispatch(agent_name_in(args.dir, args), strip_dashes(args.command), args.dir,
-                        args.timeout, args.once, handoff=args.handoff, handoff_ok=ok)
+                        args.timeout, args.once, handoff=args.handoff, handoff_ok=ok,
+                        ack_on_handoff=args.ack_on_handoff, handoff_retry=retry)
     if c == "service":
         from .service import service
         return service(args.action, args.dispatch, args.dir, strip_dashes(args.command),
-                       handoff=args.handoff, handoff_ok=args.handoff_ok)
+                       handoff=args.handoff, handoff_ok=args.handoff_ok, ack_on_handoff=args.ack_on_handoff)
     if c == "identity":
         return out(call("identity_add", token_file=args.token_file))
     if c == "login":
@@ -338,16 +351,11 @@ def run(args):
     if c == "logout":
         return logout(args)
     if c == "register":
-        path = args.sub or ("sub.yaml" if Path("sub.yaml").exists() else None)
-        sub = yaml.safe_load(open(path)) if path else {}
-        return out(call("register", name=agent_name(args), identity=args.identity, sub=sub, resume=args.resume,
-                        idle_ttl=args.idle_ttl, max_catchup=args.max_catchup,
-                        on_manual_reply=args.on_manual_reply))
+        return out(register_cmd(args))
     if c == "deregister":
         return out(call("deregister", name=agent_name(args)))
     if c == "sub":
-        return out(call("sub", name=agent_name(args), action=args.action, key=args.key, values=args.values,
-                        why=args.why))
+        return out(sub_cmd(args))
     if c == "wait":
         print(json.dumps(wait(agent_name(args))))
         return
@@ -369,8 +377,12 @@ def run(args):
         return out(call("doctor"))
     if c == "log":
         return out(call("log", since=args.since))
-    if c == "retry":
-        return out(call("retry", seqs=args.seqs))
+    if c == "stuck":
+        return out(call("stuck"))
+    if c in ("retry", "requeue"):
+        if bool(args.seqs) == args.all:
+            raise SystemExit("error: give item numbers, or --all")
+        return out(call("retry", seqs=args.seqs, all=args.all))
     if c in ("draft", "send"):
         return out(call(c, name=agent_name(args), seq=args.seq, text=read_text(args)))
     if c == "react":
@@ -378,6 +390,53 @@ def run(args):
     if c == "request-send":
         return out(call("request_send", name=agent_name(args), why=args.why))
     return run_owner(args)
+
+
+def register_cmd(args):
+    """`doorbell register`. Flags given are saved in the agent folder; saved ones apply when the
+    flag is left out."""
+    name = agent_name(args)
+    path = args.sub or ("sub.yaml" if Path("sub.yaml").exists() else None)
+    sub = folder.load_sub(path) if path else None
+    here = os.getcwd() if folder.is_agent_folder(os.getcwd(), name) else None
+    flags = {k: v for k in folder.OPTION_KEYS if (v := getattr(args, k)) is not None}
+    try:
+        options = {**(folder.load_options(here) if here else {}), **flags}
+    except (ValueError, yaml.YAMLError) as e:
+        raise SystemExit(f"error: {e}")
+    res = call("register", name=name, identity=args.identity, sub=sub,
+               sub_file=os.path.abspath(path) if path else None, **options)
+    if flags and here:
+        try:
+            folder.save_options(here, options)
+        except (OSError, ValueError) as e:
+            res["warning"] = f"these flags apply now but were not saved ({e})"
+    elif flags:
+        res["warning"] = "these flags apply now but were not saved: run `register` in the agent folder to keep them"
+    return res
+
+
+def sub_cmd(args):
+    """Change the subscription in the daemon, then in the file `register` reads it from. Listening
+    to more is only saved when the owner runs this in a terminal."""
+    name = agent_name(args)
+    res = call("sub", name=name, action=args.action, key=args.key, values=args.values,
+               why=args.why)
+    path = res.pop("sub_file", None)
+    if path and os.path.exists(path):
+        try:
+            if folder.save_sub(path, res["sub"], args.key, name, owner=is_owner_terminal()):
+                res["saved"] = path
+            else:
+                res["warning"] = (f"changed, but listening to more was not saved in {path}, so the next `register` "
+                                  "drops it. To keep it, the owner runs this command in their own terminal or edits "
+                                  "that file")
+        except (OSError, ValueError, TypeError, yaml.YAMLError) as e:
+            res["warning"] = f"changed, but {path} was not updated ({e}); the next `register` resets it"
+    else:
+        res["warning"] = ("changed, but there is no subscription file on record to update; run "
+                          "`doorbell register` in the agent folder once, or the next `register` may reset it")
+    return res
 
 
 def config_cmd(args):

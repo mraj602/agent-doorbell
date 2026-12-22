@@ -14,8 +14,8 @@ allowed-tools: Bash(doorbell status:*), Bash(doorbell log:*), Bash(doorbell doct
    - Each agent: `active` with a waiter is listening; `detached` is registered but nothing is
      waiting (its dispatcher or session isn't running); `inactive` is paused after
      `idle_ttl` without contact and catches up when it returns.
-   - Pending and stuck items. For stuck items, suggest finding the cause, then
-     `doorbell retry <seq>`.
+   - Pending, held and stuck items. `doorbell stuck` lists the stuck ones. Suggest finding the
+     cause, then `doorbell requeue <seq>`, or closing with `doorbell ack <seq> --name <agent>`.
    - API calls in the last hour.
    - `detection` for each identity: `mode` is how new messages are found (`socket`: Slack
      pushes them, under a second; `search`: one search call every `sweep_every_s` covers every

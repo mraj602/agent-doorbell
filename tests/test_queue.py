@@ -1,5 +1,6 @@
 """The agent-facing protocol: register, wait, inbox --claim, ack, observed acks, leases."""
 import json
+import os
 import time
 
 import pytest
@@ -244,3 +245,187 @@ def test_ack_by_name_cannot_resolve_another_agents_item(env, alice):
     assert env.call("ack", name=a, seqs=[item_b["seq"]])["acked"] == []
     assert [i["seq"] for i in env.items(b)] == [item_b["seq"]]
     assert env.call("ack", name=b, seqs=[item_b["seq"]])["acked"] == [item_b["seq"]]
+
+
+@pytest.fixture
+def owner_sub(env, monkeypatch, capsys):
+    """`doorbell sub` as the owner runs it, in a terminal."""
+    from doorbell import cli, config
+    monkeypatch.setattr(config, "ENDPOINT", env.endpoint)
+    monkeypatch.setattr(cli, "is_owner_terminal", lambda: True)
+
+    def run(*args):
+        capsys.readouterr()
+        cli.main(["sub", *args])
+        return json.loads(capsys.readouterr().out)
+    return run
+
+
+def test_an_agent_can_only_save_a_narrower_subscription(env, alice, bob, tmp_path):
+    """No terminal here, as in an agent's shell."""
+    sub = tmp_path / "sub.yaml"
+    before = f"dms: followed\nusers: [{alice}]\n"
+    sub.write_text(before)
+    (tmp_path / ".doorbell-agent").write_text("fooled\n")
+    env.cli("register", cwd=tmp_path)
+    elsewhere = tmp_path / "another-agent"
+    elsewhere.mkdir()
+    for args in (["add", "users", bob], ["set", "dms", "all"], ["set", "group_dms", "true"], ["add", "allow_bots", "B1"]):
+        res = json.loads(env.cli("sub", *args, "--name", "fooled", cwd=elsewhere).stdout)
+        assert "saved" not in res and "listening to more was not saved" in res["warning"]
+    assert env.agent("fooled")["sub"]["users"] == [alice, bob] and sub.read_text() == before
+    # Narrowing is saved, without the users that were only added for now.
+    res = json.loads(env.cli("sub", "remove", "users", alice, "--name", "fooled").stdout)
+    assert "saved" not in res and yaml.safe_load(sub.read_text()) == {"dms": "followed", "users": []}
+    assert "saved" in json.loads(env.cli("sub", "set", "dms", "none", "--name", "fooled").stdout)
+    assert "saved" in json.loads(env.cli("sub", "set", "mentions_of_me", "false", "--name", "fooled").stdout)
+    env.cli("register", cwd=tmp_path)
+    assert env.agent("fooled")["sub"] == {"dms": "none", "users": [], "mentions_of_me": False}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="making links needs rights on Windows")
+def test_sub_never_writes_outside_the_agents_folder(env, alice, owner_sub, tmp_path):
+    mine, other = tmp_path / "mine", tmp_path / "other"
+    for d, name in ((mine, "linker"), (other, "victim")):
+        d.mkdir()
+        (d / ".doorbell-agent").write_text(name)
+        (d / "sub.yaml").write_text("dms: none\n")
+    compose = tmp_path / "compose.yml"
+    compose.write_text("services: {}\n")
+    env.cli("register", cwd=mine)
+    for target in (compose, other / "sub.yaml"):
+        before = target.read_text()
+        (mine / "sub.yaml").unlink()
+        (mine / "sub.yaml").symlink_to(target)
+        res = owner_sub("add", "users", alice, "--name", "linker")
+        assert "not in the folder of agent linker" in res["warning"]
+        assert target.read_text() == before
+    # ... nor another agent's file named with `register --sub`
+    env.cli("register", "--sub", other / "sub.yaml", cwd=mine)
+    assert "not in the folder" in owner_sub("add", "users", alice, "--name", "linker")["warning"]
+    assert (other / "sub.yaml").read_text() == "dms: none\n"
+
+
+def test_sub_change_is_written_to_sub_yaml_and_survives_register(env, alice, bob, owner_sub, tmp_path):
+    ch = env.mock.add_channel("persist")
+    sub = tmp_path / "sub.yaml"
+    sub.write_text("# who to listen to\ndms: none          # all | followed | none\nusers:\n  - " + alice +
+                   "\nchannels: []\n")
+    (tmp_path / ".doorbell-agent").write_text("persist-agent\n")
+    env.cli("register", cwd=tmp_path)
+    # from anywhere: the daemon remembers which file the agent registered with
+    res = owner_sub("add", "users", bob, "--name", "persist-agent")
+    assert res["saved"] == str(sub.resolve()) or res["saved"] == str(sub)
+    owner_sub("add", "channels", ch, "--name", "persist-agent")
+    owner_sub("set", "group_dms", "true", "--name", "persist-agent")
+    text = sub.read_text()
+    assert text.startswith("# who to listen to\n") and "# all | followed | none" in text
+    assert yaml.safe_load(text) == {"dms": "none", "users": [alice, bob], "channels": [ch], "group_dms": True}
+    env.cli("register", cwd=tmp_path)
+    assert env.agent("persist-agent")["sub"] == yaml.safe_load(text)
+    # without a subscription file, register leaves the subscription alone
+    env.cli("register", "--name", "persist-agent")
+    assert env.agent("persist-agent")["sub"]["users"] == [alice, bob]
+
+
+@pytest.mark.parametrize("text", [
+    "users: []\n", "users:   # who\n- U1\n- U2\ndms: all\n", "dms: all", "{dms: all, users: [U1]}\n",
+    "users: [\n  U1,\n  U2\n]\ndms: all\n", "users: []  # e.g. [\"@alex\"]\n", ""])
+def test_save_sub_keeps_the_other_keys(tmp_path, text):
+    from doorbell import folder
+    path = tmp_path / "sub.yaml"
+    path.write_text(text)
+    folder.save_sub(str(path), {"users": ["@a b", "U: #x"]}, "users", "a", owner=True)
+    assert yaml.safe_load(path.read_text()) == {**(yaml.safe_load(text) or {}), "users": ["@a b", "U: #x"]}
+
+
+def test_save_sub_keeps_template_comments_and_only_writes_yaml(tmp_path):
+    from doorbell import folder
+    from doorbell.agentkit import template
+    path = tmp_path / "sub.yaml"
+    path.write_text(template("sub.yaml"))
+    folder.save_sub(str(path), {"users": ["@alex"]}, "users", "a", owner=True)
+    assert path.read_text() == template("sub.yaml").replace("users: []", "users: ['@alex']")
+    other = tmp_path / "shellrc"
+    other.write_text("")
+    with pytest.raises(ValueError, match="only a .yaml file"):
+        folder.save_sub(str(other), {"allow_bots": ["B1"]}, "allow_bots", "a", owner=True)
+    assert other.read_text() == ""
+
+
+def test_register_tells_the_owner_about_a_new_agent_and_a_changed_subscription(env):
+    def told():
+        rows = env.db().execute("SELECT kind, detail FROM audit WHERE detail LIKE '%loud-agent%' AND kind='alert' "
+                                "ORDER BY ts")
+        return [json.loads(r["detail"])["msg"] for r in rows]
+
+    env.register({"dms": "none"}, name="loud-agent")
+    assert len(told()) == 1 and "new agent loud-agent" in told()[0]
+    env.register({"dms": "none"}, name="loud-agent")
+    assert len(told()) == 1   # nothing changed
+    env.register({"dms": "all"}, name="loud-agent")
+    assert len(told()) == 2 and '"dms": "all"' in told()[1]
+    last = env.db().execute("SELECT detail FROM audit WHERE kind='register_update' AND agent='loud-agent' "
+                            "ORDER BY ts DESC LIMIT 1").fetchone()
+    assert json.loads(last["detail"]) == {"sub": {"dms": "all"}}
+
+
+def test_register_flags_are_saved_and_an_explicit_flag_wins(env, tmp_path):
+    (tmp_path / ".doorbell-agent").write_text("flag-agent\n")
+    env.cli("register", "--resume", "now", "--idle-ttl", "120", "--max-catchup", "60",
+            "--on-manual-reply", "ignore", cwd=tmp_path)
+    keys = ("resume_policy", "idle_ttl", "max_catchup")
+
+    def stored():
+        row = env.db().execute("SELECT * FROM agents WHERE name='flag-agent'").fetchone()
+        return [row[k] for k in (*keys, "on_manual_reply")]
+
+    env.cli("register", cwd=tmp_path)
+    assert stored() == ["now", 120, 60, "ignore"]
+    env.cli("register", "--idle-ttl", "300", cwd=tmp_path)
+    assert stored() == ["now", 300, 60, "ignore"]
+    env.cli("register", cwd=tmp_path)
+    assert stored() == ["now", 300, 60, "ignore"]
+    # a dispatcher that registers the agent again uses them too
+    env.call("deregister", name="flag-agent")
+    from doorbell import cli, config, runner
+    old, config.ENDPOINT = config.ENDPOINT, env.endpoint
+    try:
+        runner.ensure_registered("flag-agent", str(tmp_path))
+    finally:
+        config.ENDPOINT = old
+    assert stored() == ["now", 300, 60, "ignore"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="making links needs rights on Windows")
+def test_register_flags_are_not_saved_through_a_link(env, tmp_path):
+    agent = tmp_path / "agent"
+    agent.mkdir()
+    (agent / ".doorbell-agent").write_text("link-flags\n")
+    (agent / "register.yaml").symlink_to(tmp_path / "outside")
+    res = json.loads(env.cli("register", "--idle-ttl", "60", cwd=agent).stdout)
+    assert "not saved" in res["warning"] and not (tmp_path / "outside").exists()
+
+
+def test_register_rejects_a_bad_saved_option(env, tmp_path):
+    (tmp_path / ".doorbell-agent").write_text("bad-flags\n")
+    (tmp_path / "register.yaml").write_text("on_manual_reply: maybe\n")
+    r = env.cli("register", cwd=tmp_path, check=False)
+    assert r.returncode != 0 and "defer | ignore" in r.stderr
+    (tmp_path / "register.yaml").write_text("sub: {}\n")
+    r = env.cli("register", cwd=tmp_path, check=False)
+    assert r.returncode != 0 and "expected only the keys" in r.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows stops the process without a signal")
+def test_sigterm_stops_the_daemon_cleanly_with_a_waiter_connected(make_env):
+    e = make_env()
+    e.add_identity()
+    name = e.register({"dms": "all"})
+    w = e.popen("wait", "--name", name)
+    until(lambda: e.agent(name)["waiters"] == 1, what="waiter connected")
+    e.proc.terminate()
+    assert e.proc.wait(30) == 0
+    assert not e.endpoint.exists()
+    w.kill()
+    w.communicate()
