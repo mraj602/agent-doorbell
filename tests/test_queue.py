@@ -397,6 +397,16 @@ def test_register_flags_are_saved_and_an_explicit_flag_wins(env, tmp_path):
     assert stored() == ["now", 300, 60, "ignore"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="making links needs rights on Windows")
+def test_register_flags_are_not_saved_through_a_link(env, tmp_path):
+    agent = tmp_path / "agent"
+    agent.mkdir()
+    (agent / ".doorbell-agent").write_text("link-flags\n")
+    (agent / "register.yaml").symlink_to(tmp_path / "outside")
+    res = json.loads(env.cli("register", "--idle-ttl", "60", cwd=agent).stdout)
+    assert "not saved" in res["warning"] and not (tmp_path / "outside").exists()
+
+
 def test_register_rejects_a_bad_saved_option(env, tmp_path):
     (tmp_path / ".doorbell-agent").write_text("bad-flags\n")
     (tmp_path / "register.yaml").write_text("on_manual_reply: maybe\n")

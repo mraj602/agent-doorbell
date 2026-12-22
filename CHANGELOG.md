@@ -67,6 +67,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - A new agent, and a `register` that changes an agent's subscription, now notify the owner and are
   audited with the subscription, like `doorbell sub`. Before, an agent could edit its `sub.yaml` and
   register again without anyone noticing.
+- `doorbell register` doesn't write its flags through a `register.yaml` that is a link, so it can't
+  create or replace a file outside the agent folder.
 
 ## [0.4.3] - 2026-11-23
 

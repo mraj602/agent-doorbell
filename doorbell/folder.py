@@ -33,6 +33,8 @@ def load_options(path):
 
 
 def save_options(path, options):
+    if os.path.islink(os.path.join(path, OPTIONS_FILE)):
+        raise ValueError(f"{OPTIONS_FILE} is a link; only a file in the agent folder is written")
     write_atomic(os.path.join(path, OPTIONS_FILE),
                  "# `doorbell register` flags, kept so a plain `register` repeats them.\n"
                  + yaml.safe_dump(options, sort_keys=False))

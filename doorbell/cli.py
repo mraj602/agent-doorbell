@@ -407,7 +407,10 @@ def register_cmd(args):
     res = call("register", name=name, identity=args.identity, sub=sub,
                sub_file=os.path.abspath(path) if path else None, **options)
     if flags and here:
-        folder.save_options(here, options)
+        try:
+            folder.save_options(here, options)
+        except (OSError, ValueError) as e:
+            res["warning"] = f"these flags apply now but were not saved ({e})"
     elif flags:
         res["warning"] = "these flags apply now but were not saved: run `register` in the agent folder to keep them"
     return res
