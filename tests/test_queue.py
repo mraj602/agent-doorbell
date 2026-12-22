@@ -247,7 +247,66 @@ def test_ack_by_name_cannot_resolve_another_agents_item(env, alice):
     assert env.call("ack", name=b, seqs=[item_b["seq"]])["acked"] == [item_b["seq"]]
 
 
-def test_sub_change_is_written_to_sub_yaml_and_survives_register(env, alice, bob, tmp_path):
+@pytest.fixture
+def owner_sub(env, monkeypatch, capsys):
+    """`doorbell sub` as the owner runs it, in a terminal."""
+    from doorbell import cli, config
+    monkeypatch.setattr(config, "ENDPOINT", env.endpoint)
+    monkeypatch.setattr(cli, "is_owner_terminal", lambda: True)
+
+    def run(*args):
+        capsys.readouterr()
+        cli.main(["sub", *args])
+        return json.loads(capsys.readouterr().out)
+    return run
+
+
+def test_an_agent_can_only_save_a_narrower_subscription(env, alice, bob, tmp_path):
+    """No terminal here, as in an agent's shell."""
+    sub = tmp_path / "sub.yaml"
+    before = f"dms: followed\nusers: [{alice}]\n"
+    sub.write_text(before)
+    (tmp_path / ".doorbell-agent").write_text("fooled\n")
+    env.cli("register", cwd=tmp_path)
+    elsewhere = tmp_path / "another-agent"
+    elsewhere.mkdir()
+    for args in (["add", "users", bob], ["set", "dms", "all"], ["set", "group_dms", "true"], ["add", "allow_bots", "B1"]):
+        res = json.loads(env.cli("sub", *args, "--name", "fooled", cwd=elsewhere).stdout)
+        assert "saved" not in res and "listening to more was not saved" in res["warning"]
+    assert env.agent("fooled")["sub"]["users"] == [alice, bob] and sub.read_text() == before
+    # Narrowing is saved, without the users that were only added for now.
+    res = json.loads(env.cli("sub", "remove", "users", alice, "--name", "fooled").stdout)
+    assert "saved" not in res and yaml.safe_load(sub.read_text()) == {"dms": "followed", "users": []}
+    assert "saved" in json.loads(env.cli("sub", "set", "dms", "none", "--name", "fooled").stdout)
+    assert "saved" in json.loads(env.cli("sub", "set", "mentions_of_me", "false", "--name", "fooled").stdout)
+    env.cli("register", cwd=tmp_path)
+    assert env.agent("fooled")["sub"] == {"dms": "none", "users": [], "mentions_of_me": False}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="making links needs rights on Windows")
+def test_sub_never_writes_outside_the_agents_folder(env, alice, owner_sub, tmp_path):
+    mine, other = tmp_path / "mine", tmp_path / "other"
+    for d, name in ((mine, "linker"), (other, "victim")):
+        d.mkdir()
+        (d / ".doorbell-agent").write_text(name)
+        (d / "sub.yaml").write_text("dms: none\n")
+    compose = tmp_path / "compose.yml"
+    compose.write_text("services: {}\n")
+    env.cli("register", cwd=mine)
+    for target in (compose, other / "sub.yaml"):
+        before = target.read_text()
+        (mine / "sub.yaml").unlink()
+        (mine / "sub.yaml").symlink_to(target)
+        res = owner_sub("add", "users", alice, "--name", "linker")
+        assert "not in the folder of agent linker" in res["warning"]
+        assert target.read_text() == before
+    # ... nor another agent's file named with `register --sub`
+    env.cli("register", "--sub", other / "sub.yaml", cwd=mine)
+    assert "not in the folder" in owner_sub("add", "users", alice, "--name", "linker")["warning"]
+    assert (other / "sub.yaml").read_text() == "dms: none\n"
+
+
+def test_sub_change_is_written_to_sub_yaml_and_survives_register(env, alice, bob, owner_sub, tmp_path):
     ch = env.mock.add_channel("persist")
     sub = tmp_path / "sub.yaml"
     sub.write_text("# who to listen to\ndms: none          # all | followed | none\nusers:\n  - " + alice +
@@ -255,10 +314,10 @@ def test_sub_change_is_written_to_sub_yaml_and_survives_register(env, alice, bob
     (tmp_path / ".doorbell-agent").write_text("persist-agent\n")
     env.cli("register", cwd=tmp_path)
     # from anywhere: the daemon remembers which file the agent registered with
-    res = json.loads(env.cli("sub", "add", "users", bob, "--name", "persist-agent").stdout)
+    res = owner_sub("add", "users", bob, "--name", "persist-agent")
     assert res["saved"] == str(sub.resolve()) or res["saved"] == str(sub)
-    env.cli("sub", "add", "channels", ch, cwd=tmp_path)
-    env.cli("sub", "set", "group_dms", "true", cwd=tmp_path)
+    owner_sub("add", "channels", ch, "--name", "persist-agent")
+    owner_sub("set", "group_dms", "true", "--name", "persist-agent")
     text = sub.read_text()
     assert text.startswith("# who to listen to\n") and "# all | followed | none" in text
     assert yaml.safe_load(text) == {"dms": "none", "users": [alice, bob], "channels": [ch], "group_dms": True}
@@ -276,7 +335,7 @@ def test_save_sub_keeps_the_other_keys(tmp_path, text):
     from doorbell import folder
     path = tmp_path / "sub.yaml"
     path.write_text(text)
-    folder.save_sub(str(path), {"users": ["@a b", "U: #x"]}, "users")
+    folder.save_sub(str(path), {"users": ["@a b", "U: #x"]}, "users", "a", owner=True)
     assert yaml.safe_load(path.read_text()) == {**(yaml.safe_load(text) or {}), "users": ["@a b", "U: #x"]}
 
 
@@ -285,12 +344,12 @@ def test_save_sub_keeps_template_comments_and_only_writes_yaml(tmp_path):
     from doorbell.agentkit import template
     path = tmp_path / "sub.yaml"
     path.write_text(template("sub.yaml"))
-    folder.save_sub(str(path), {"users": ["@alex"]}, "users")
+    folder.save_sub(str(path), {"users": ["@alex"]}, "users", "a", owner=True)
     assert path.read_text() == template("sub.yaml").replace("users: []", "users: ['@alex']")
     other = tmp_path / "shellrc"
     other.write_text("")
     with pytest.raises(ValueError, match="only a .yaml file"):
-        folder.save_sub(str(other), {"allow_bots": ["B1"]}, "allow_bots")
+        folder.save_sub(str(other), {"allow_bots": ["B1"]}, "allow_bots", "a", owner=True)
     assert other.read_text() == ""
 
 

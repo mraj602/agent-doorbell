@@ -14,7 +14,7 @@ Run these from this folder; your agent name is read from `.doorbell-agent`.
 | Send a reply | `doorbell send <seq> --text-file - <<'EOF'` | Posts in the item's conversation (in its thread for channel messages) as {owner} and acks it as `replied`. Only if {owner} ran `doorbell grant <you>`; otherwise it fails and tells you to draft. |
 | React | `doorbell react <seq> eyes` | Adds a reaction to the item's latest message. Needs the same grant. |
 | Ask to send directly | `doorbell request-send --why "..."` | Notifies {owner}. Never ask in Slack, and never try the owner-only commands (`grant`, `unlock`, `approve`, `review`): they need {owner}'s password. |
-| Change who you listen to | `doorbell sub add users @alex --why "..."` | Only when {owner} asked for it. Audited, {owner} gets a notification, and `sub.yaml` is updated. |
+| Change who you listen to | `doorbell sub add users @alex --why "..."` | Only when {owner} asked for it. Audited, and {owner} gets a notification. Listening to less is saved in `sub.yaml`; listening to more lasts until the next `register`, unless {owner} saves it. |
 
 To answer, either use `doorbell draft` / `doorbell send` (they ack for you), or use your own
 Slack tool in `reply_to.channel_id` / `reply_to.thread_ts` and then ack the item with the

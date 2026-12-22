@@ -85,22 +85,51 @@ def set_key(text, key, value):
     return "\n".join(lines) + "\n"
 
 
-def save_sub(path, sub, key):
+# What a key means when the subscription file leaves it out (lists: empty).
+SCALAR_DEFAULTS = {"dms": "followed", "group_dms": False, "mentions_of_me": True, "threads_im_in": True}
+DMS = ("none", "followed", "all")   # narrowest first
+
+
+def narrowed(key, saved, new):
+    """`new` limited to what `saved` already lets the agent hear."""
+    if key not in SCALAR_DEFAULTS:
+        return [v for v in saved or [] if v in (new or [])]
+    if key == "dms":
+        return min(saved, new, key=DMS.index)
+    return bool(saved) and bool(new)
+
+
+def save_sub(path, sub, key, name, owner=False):
     """Write one changed subscription key back to the file `register` reads, so the next
-    `register` keeps the change."""
-    # The path comes from an earlier `register --sub`, which an agent can run: only ever write a
-    # YAML file, and never one of Doorbell's own.
+    `register` keeps the change. Only the owner can widen what is saved; for anyone else (an agent
+    that a message may have fooled) only the narrowing part is kept. Returns whether the file now
+    says what the daemon does."""
+    # The path comes from an earlier `register --sub`, which an agent can run, and may be a link:
+    # only ever write a YAML file in this agent's own folder, and never one of Doorbell's own.
     real = os.path.realpath(path)
     if not real.endswith((".yaml", ".yml")) or real.startswith(os.path.realpath(config.HOME) + os.sep):
         raise ValueError("only a .yaml file outside Doorbell's state folder is rewritten")
-    with open(path, encoding="utf-8") as f:
+    where = os.path.dirname(real)
+    marked = os.path.exists(os.path.join(where, ".doorbell-agent"))
+    if not is_agent_folder(where, name) or (not marked and os.path.basename(real) != "sub.yaml"):
+        raise ValueError(f"it is not in the folder of agent {name}")
+    with open(real, encoding="utf-8") as f:
         text = f.read()
-    want = {**(yaml.safe_load(text) or {}), key: sub[key]}
-    edited = set_key(text, key, sub[key])
+    current = yaml.safe_load(text) or {}
+    value = sub[key]
+    if not owner:
+        saved = current.get(key, SCALAR_DEFAULTS.get(key))
+        value = narrowed(key, saved, sub[key])
+        complete = value == (bool(sub[key]) if isinstance(value, bool) else sub[key])
+        if value == (saved or [] if isinstance(value, list) else saved):
+            return complete   # nothing to narrow
+    want = {**current, key: value}
+    edited = set_key(text, key, value)
     try:
         ok = yaml.safe_load(edited) == want
     except yaml.YAMLError:
         ok = False
     if not ok:   # a layout the line edit can't handle: rewrite the file
         edited = yaml.safe_dump(want, sort_keys=False, allow_unicode=True)
-    write_atomic(path, edited)
+    write_atomic(real, edited)
+    return owner or complete

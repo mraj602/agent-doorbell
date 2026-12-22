@@ -691,8 +691,11 @@ How they share the watcher:
 | `self_channels` | `["D012SELFDM"]` | Conversations where what *you* type is for the agent, e.g. your self-DM or a private channel with only you in it. Your own messages normally never reach an agent (they resolve its items instead); here the ones you type by hand do. Anything posted through an app (including the agent's own replies) or by Doorbell is never delivered, so an agent can't talk to itself. |
 
 Change a running agent with `doorbell sub add|remove|set <key> <values> --why "..."` (audited,
-with a notification). The change is also written to the subscription file the agent registered
-with (usually `sub.yaml`; comments are kept), so the next `doorbell register` keeps it.
+with a notification). Run by you in a terminal, the change is also written to the subscription
+file the agent registered with (usually `sub.yaml`; comments are kept), so the next
+`doorbell register` keeps it. Run by an agent, only changes that make it listen to less are
+saved: what it added lasts until the next `register`, so a message that fools an agent can't
+widen its subscription for good. Only a file in that agent's own folder is ever written.
 `register` makes the subscription what that file says. Run without a subscription file, it keeps
 the subscription the agent already has.
 

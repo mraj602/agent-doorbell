@@ -39,7 +39,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   know it had to resolve every item, and items it held for the owner were handed off again and
   again until they went `stuck`.
 - `doorbell sub add|remove|set` now also updates the subscription file the agent registered with,
-  so the next `register` no longer undoes it.
+  so the next `register` no longer undoes it. Listening to more is saved only when the owner runs
+  the command in a terminal, and only a file in that agent's own folder is written.
 - `doorbell register` flags (`--resume`, `--idle-ttl`, `--max-catchup`, `--on-manual-reply`) are
   saved in the agent folder (`register.yaml`), so a later plain `register` no longer resets them.
   An explicit flag wins.

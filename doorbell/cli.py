@@ -414,14 +414,20 @@ def register_cmd(args):
 
 
 def sub_cmd(args):
-    """Change the subscription in the daemon, then in the file `register` reads it from."""
-    res = call("sub", name=agent_name(args), action=args.action, key=args.key, values=args.values,
+    """Change the subscription in the daemon, then in the file `register` reads it from. Listening
+    to more is only saved when the owner runs this in a terminal."""
+    name = agent_name(args)
+    res = call("sub", name=name, action=args.action, key=args.key, values=args.values,
                why=args.why)
     path = res.pop("sub_file", None)
     if path and os.path.exists(path):
         try:
-            folder.save_sub(path, res["sub"], args.key)
-            res["saved"] = path
+            if folder.save_sub(path, res["sub"], args.key, name, owner=is_owner_terminal()):
+                res["saved"] = path
+            else:
+                res["warning"] = (f"changed, but listening to more was not saved in {path}, so the next `register` "
+                                  "drops it. To keep it, the owner runs this command in their own terminal or edits "
+                                  "that file")
         except (OSError, ValueError, TypeError, yaml.YAMLError) as e:
             res["warning"] = f"changed, but {path} was not updated ({e}); the next `register` resets it"
     else:
