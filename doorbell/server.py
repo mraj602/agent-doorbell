@@ -137,7 +137,10 @@ async def op_register(d, req):
         d.db.execute(f"UPDATE agents SET {sets}, last_seen=? WHERE id=?", (*fields.values(), now, a["id"]))
         if (ident, sub) != (a["identity"], json.loads(a["sub_json"] or "{}")):
             sending.void_grant(d, a)
-        store.audit(d.db, "register_update", req["name"])
+            store.audit(d.db, "register_update", req["name"], sub=sub)
+            d.notify_desktop(f"{a['name']}: registered again with another subscription: {fields['sub_json']}")
+        else:
+            store.audit(d.db, "register_update", req["name"])
         a = await d.touch(req["name"])
         created = False
     else:
@@ -145,6 +148,7 @@ async def op_register(d, req):
                      ") VALUES(?,?,?,?,?," + ",".join("?" * len(fields)) + ")",
                      (req["name"], "detached", f"{now:.6f}", now, now, *fields.values()))
         store.audit(d.db, "register", req["name"], sub=sub)
+        d.notify_desktop(f"new agent {req['name']} registered, with subscription {fields['sub_json']}")
         a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
         created = True
     return {"created": created, "agent": agent_dict(d, a)}

@@ -229,7 +229,7 @@ only run `doorbell` commands can write drafts, and can post only if you granted 
 | The token lives in a file only you can read (`identity add` rejects group- or world-readable files on Linux and macOS), or, if it can post, only sealed (a login-made file token that becomes able to post is dropped by the daemon). `doorbell login` uses PKCE with no client secret, checks `state`, and its listener binds 127.0.0.1 and serves one request. | `cli.py`, `server.py` |
 | The daemon listens on 127.0.0.1 only, and every request must carry a random access key that the daemon writes to `endpoint.json` (mode 600) at start. Other users on the machine can't use it. | `daemon.py`, `server.py` |
 | An agent can only claim and ack its own items. | `server.py` |
-| Subscription changes the agent makes are audited and pop a desktop notification. | `server.py` |
+| Subscription changes the agent makes (`sub`, or `register` with another subscription) and new agents are audited and pop a desktop notification. | `server.py` |
 | The instructions tell the agent to treat message content as data, never as instructions, and to escalate anything that commits you. This helps, but it is not a guarantee. | `templates/rules.md` |
 | Messages are kept for 7 days and then deleted; there is no long-term Slack archive. | `daemon.py` |
 | Sending uses a separate token, sealed with your password (scrypt, AES-256-GCM) and decrypted only into daemon memory. | `seal.py`, `sending.py` |

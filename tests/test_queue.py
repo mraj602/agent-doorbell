@@ -353,6 +353,23 @@ def test_save_sub_keeps_template_comments_and_only_writes_yaml(tmp_path):
     assert other.read_text() == ""
 
 
+def test_register_tells_the_owner_about_a_new_agent_and_a_changed_subscription(env):
+    def told():
+        rows = env.db().execute("SELECT kind, detail FROM audit WHERE detail LIKE '%loud-agent%' AND kind='alert' "
+                                "ORDER BY ts")
+        return [json.loads(r["detail"])["msg"] for r in rows]
+
+    env.register({"dms": "none"}, name="loud-agent")
+    assert len(told()) == 1 and "new agent loud-agent" in told()[0]
+    env.register({"dms": "none"}, name="loud-agent")
+    assert len(told()) == 1   # nothing changed
+    env.register({"dms": "all"}, name="loud-agent")
+    assert len(told()) == 2 and '"dms": "all"' in told()[1]
+    last = env.db().execute("SELECT detail FROM audit WHERE kind='register_update' AND agent='loud-agent' "
+                            "ORDER BY ts DESC LIMIT 1").fetchone()
+    assert json.loads(last["detail"]) == {"sub": {"dms": "all"}}
+
+
 def test_register_flags_are_saved_and_an_explicit_flag_wins(env, tmp_path):
     (tmp_path / ".doorbell-agent").write_text("flag-agent\n")
     env.cli("register", "--resume", "now", "--idle-ttl", "120", "--max-catchup", "60",

@@ -64,6 +64,9 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - A send grant ends for good when the agent's subscription changes. Before, undoing the change revived
   it, so an agent could follow someone else, collect items (held ones never expire), change back and
   post in conversations the owner hadn't granted.
+- A new agent, and a `register` that changes an agent's subscription, now notify the owner and are
+  audited with the subscription, like `doorbell sub`. Before, an agent could edit its `sub.yaml` and
+  register again without anyone noticing.
 
 ## [0.4.3] - 2026-11-23
 
