@@ -203,6 +203,10 @@ def test_handoff_batch_says_how_to_resolve(env, alice, tmp_path):
     assert list(batch)[:4] == ["doorbell", "agent", "resolve", "items"]
 
 
+def test_resolve_note_quotes_the_agent_name():
+    assert "--name 'my bot; x' --outcome" in runner.resolve_note("my bot; x", [1])
+
+
 def test_handoff_output_that_is_not_utf8_is_not_a_crash(env, alice, tmp_path):
     dm = env.mock.add_dm(alice)
     name = env.register({"dms": "all"})

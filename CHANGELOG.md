@@ -64,6 +64,7 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   was delivered (which delivered it again).
 - `doorbell service install` quotes a `--handoff` command for systemd (`%`, `$` and backslashes) and
   for launchd (`&`, `<`, `>`). Before, such a command was changed or the service didn't load.
+- The `doorbell ack` command in a handed-off batch quotes the agent name for the shell.
 
 ### Security
 
