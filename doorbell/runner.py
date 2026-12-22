@@ -143,7 +143,7 @@ def hand_off(name, handoff, folder, env, timeout, ok, ack=False, retry=HANDOFF_R
                          ensure_ascii=False)
     try:
         r = subprocess.run(handoff, shell=True, cwd=folder, env=env, input=payload, text=True,
-                           encoding="utf-8", capture_output=True, timeout=min(timeout, 120))
+                           encoding="utf-8", errors="replace", capture_output=True, timeout=min(timeout, 120))
         # The command's own one-line account (wy prints "delivered to ..." or the refusal on
         # stdout); stderr when stdout is empty.
         rc, said = r.returncode, [x for x in (r.stdout.strip() or r.stderr.strip()).splitlines() if x.strip()]

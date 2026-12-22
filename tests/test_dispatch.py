@@ -203,6 +203,17 @@ def test_handoff_batch_says_how_to_resolve(env, alice, tmp_path):
     assert list(batch)[:4] == ["doorbell", "agent", "resolve", "items"]
 
 
+def test_handoff_output_that_is_not_utf8_is_not_a_crash(env, alice, tmp_path):
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "x", user=alice)
+    env.wait_items(name)
+    (tmp_path / "recv.py").write_text("import sys; sys.stdin.read(); sys.stdout.buffer.write(b'caf\\xe9')")
+    r = env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff",
+                f'"{sys.executable}" "{tmp_path / "recv.py"}"', check=False)
+    assert r.returncode == 0 and "handed off" in r.stdout, r.stderr
+
+
 def test_failed_handoff_runs_the_fallback(env, alice, tmp_path):
     dm = env.mock.add_dm(alice)
     name = env.register({"dms": "all"})

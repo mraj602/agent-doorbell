@@ -60,6 +60,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   people and is information, not instructions. That session never loads the agent folder's rules.
 - Stopping the daemon while a message is being posted waits for the post and records it. Before, the
   item came back after a restart and could be answered twice, and an approved draft stayed `sending`.
+- Output of the `--handoff` command that isn't UTF-8 no longer crashes the dispatcher after the batch
+  was delivered (which delivered it again).
 
 ### Security
 
