@@ -15,6 +15,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - A `held` state for items the receiver keeps for the owner: `doorbell ack <seq> --outcome held`.
   Held items are not delivered again or marked `stuck`, are listed under `held` in
   `doorbell status`, and end when the owner replies in Slack or with a later `doorbell ack`.
+  Older versions don't know this state: before going back to 0.4.x, `doorbell requeue <seq>` or ack
+  the held items, or they stay out of reach until you upgrade again.
 - `doorbell dispatch --ack-on-handoff` (also on `service install`) holds each batch whose handoff
   command exits 0, so it is not handed off again.
 - `doorbell stuck` lists stuck items with a link to each, and `doorbell requeue <seq>...|--all`
