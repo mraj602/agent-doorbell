@@ -6,6 +6,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Added
 
 - A failed `--handoff` is easier to diagnose. The dispatcher log says, when the error means
@@ -367,7 +369,8 @@ never posts. Everything below is new.
 - `doorbell doctor` to check the setup.
 - A Slack app manifest (`slack-app-manifest.yaml`) that requests read-only user token scopes.
 
-[Unreleased]: https://github.com/mraj602/agent-doorbell/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/mraj602/agent-doorbell/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/mraj602/agent-doorbell/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/mraj602/agent-doorbell/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/mraj602/agent-doorbell/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/mraj602/agent-doorbell/compare/v0.4.0...v0.4.1
