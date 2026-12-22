@@ -62,6 +62,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   item came back after a restart and could be answered twice, and an approved draft stayed `sending`.
 - Output of the `--handoff` command that isn't UTF-8 no longer crashes the dispatcher after the batch
   was delivered (which delivered it again).
+- `doorbell service install` quotes a `--handoff` command for systemd (`%`, `$` and backslashes) and
+  for launchd (`&`, `<`, `>`). Before, such a command was changed or the service didn't load.
 
 ### Security
 

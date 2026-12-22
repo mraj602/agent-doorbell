@@ -122,7 +122,7 @@ def test_service_dispatcher_with_handoff_needs_no_command(tmp_path):
     i = argv.index("--handoff")
     assert argv[i + 1] == "wy peers send tag:x --stdin" and argv[i + 2:i + 4] == ["--handoff-ok", "0"]
     assert "--" not in argv
-    assert "'wy peers send tag:x --stdin'" in service.systemd_unit(us["doorbell-dispatch-bot"])
+    assert '"wy peers send tag:x --stdin"' in service.systemd_unit(us["doorbell-dispatch-bot"])
     with pytest.raises(SystemExit, match="--handoff"):
         service.units("bot", str(tmp_path), [])
 
@@ -148,3 +148,15 @@ def test_service_dispatcher_passes_ack_on_handoff(tmp_path):
     from doorbell import service
     us = service.units("bot", str(tmp_path), [], handoff="x", ack_on_handoff=True)
     assert "--ack-on-handoff" in us["doorbell-dispatch-bot"]["argv"]
+
+
+HANDOFF = """cat > "$HOME/x y" && printf '%s\\n' 'it''s' # <a>"""
+
+
+def test_service_files_keep_a_handoff_command_exact(tmp_path):
+    import plistlib
+    from doorbell import service
+    u = service.units("bot", str(tmp_path), [], handoff=HANDOFF)["doorbell-dispatch-bot"]
+    assert plistlib.loads(service.launchd_plist("x", u).encode())["ProgramArguments"] == u["argv"]
+    line = next(x for x in service.systemd_unit(u).splitlines() if x.startswith("ExecStart="))
+    assert '"cat > \\"$$HOME/x y\\" && printf \'%%s\\\\n\' \'it\'\'s\' # <a>"' in line
