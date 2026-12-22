@@ -1,4 +1,5 @@
 """`doorbell dispatch`: the headless runner."""
+import io
 import json
 import sys
 import textwrap
@@ -483,6 +484,13 @@ def test_unreachable_handoff_without_fallback_does_not_use_up_attempts(env, alic
             "--handoff-retry", "3", check=False)
     assert "stuck" not in env.agent(name)["items"]
     assert env.items(name)[0]["attempt"] == 1
+
+
+def test_log_survives_a_console_that_is_not_utf8(monkeypatch):
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(runner.sys, "stdout", out)
+    runner.log("said \ufffd \U0001f514")
+    assert rb"said \ufffd \U0001f514" in out.buffer.getvalue()
 
 
 def test_held_handoff_counts_an_attempt(env, alice, tmp_path):

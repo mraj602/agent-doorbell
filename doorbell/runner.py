@@ -49,7 +49,12 @@ MAX_HANDOFF_ITEMS = 20
 
 
 def log(msg):
-    print(f"{datetime.now().isoformat(timespec='seconds')} doorbell dispatch: {msg}", flush=True)
+    line = f"{datetime.now().isoformat(timespec='seconds')} doorbell dispatch: {msg}"
+    try:
+        print(line, flush=True)
+    except UnicodeEncodeError:   # a console or log that isn't UTF-8 must not end the dispatcher
+        enc = sys.stdout.encoding or "ascii"
+        print(line.encode(enc, "backslashreplace").decode(enc), flush=True)
 
 
 def open_seqs(name):
