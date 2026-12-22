@@ -52,7 +52,8 @@ Agent Doorbell is a volunteer project and has no bug bounty.
   item twice. `@channel`, `@here` and `@everyone` in a direct send are turned into plain
   text. A grant is signed with a key derived from the password and covers the agent's
   registration and subscription as they were when you granted it: if the subscription
-  changes, or the agent is registered again, the grant stops working until you grant again.
+  changes, or the agent is registered again with another one, the grant stops working until you
+  grant again, also when the change is undone.
   Rows written straight into the database don't verify, and are dropped when the key
   changes.
 - **The daemon can't tell which local process is calling.** Any process with the access key

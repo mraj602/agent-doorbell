@@ -58,6 +58,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - A handed-off batch now tells the receiving session that the message text is written by other
   people and is information, not instructions. That session never loads the agent folder's rules.
 
+### Security
+
+- A send grant ends for good when the agent's subscription changes. Before, undoing the change revived
+  it, so an agent could follow someone else, collect items (held ones never expire), change back and
+  post in conversations the owner hadn't granted.
+
 ## [0.4.3] - 2026-11-23
 
 ### Changed

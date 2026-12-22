@@ -135,6 +135,8 @@ async def op_register(d, req):
     if a:
         sets = ", ".join(f"{k}=?" for k in fields)
         d.db.execute(f"UPDATE agents SET {sets}, last_seen=? WHERE id=?", (*fields.values(), now, a["id"]))
+        if (ident, sub) != (a["identity"], json.loads(a["sub_json"] or "{}")):
+            sending.void_grant(d, a)
         store.audit(d.db, "register_update", req["name"])
         a = await d.touch(req["name"])
         created = False
@@ -179,6 +181,8 @@ async def op_sub(d, req):
     await validate_sub(d, a["identity"], sub)
     before = await d.poll_set(a["identity"], d.live_agents(a["identity"]))
     d.db.execute("UPDATE agents SET sub_json=? WHERE id=?", (json.dumps(sub), a["id"]))
+    if sub != json.loads(a["sub_json"] or "{}"):
+        sending.void_grant(d, a)
     # A newly followed conversation starts from now: no backfill of messages sent while unfollowed.
     # (Catch-up from a checkpoint is only for agents coming back from inactivity.)
     after = await d.poll_set(a["identity"], d.live_agents(a["identity"]))

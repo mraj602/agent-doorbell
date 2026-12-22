@@ -295,6 +295,30 @@ def test_grant_stops_working_when_the_subscription_changes(s):
     s.call("send", name=name, seq=it["seq"], text="ok now")
 
 
+@pytest.mark.parametrize("how", ["sub", "register"])
+def test_undoing_a_subscription_change_does_not_revive_the_grant(s, how):
+    pal, stranger = s.mock.add_user("pal"), s.mock.add_user("stranger")
+    dm = s.mock.add_dm(stranger)
+    narrow = {"dms": "followed", "users": [pal]}
+    name = s.register(narrow)
+    s.call("grant", agent=name, password=PW)
+    if how == "sub":
+        s.call("sub", name=name, action="add", key="users", values=[stranger])
+    else:
+        s.call("register", name=name, sub={"dms": "followed", "users": [pal, stranger]})
+    s.settle(dm)
+    s.mock.post(dm, "hi", user=stranger)
+    it = s.wait_items(name, claim=True)[0]
+    s.call("ack", name=name, seqs=[it["seq"]], outcome="held")   # no lease: it would stay sendable
+    if how == "sub":
+        s.call("sub", name=name, action="remove", key="users", values=[stranger])
+    else:
+        s.call("register", name=name, sub=narrow)
+    assert s.agent(name)["sub"] == narrow
+    assert "no longer matches" in err(s.call, "send", name=name, seq=it["seq"], text="x")
+    assert posted(s, dm) == []
+
+
 def test_reregistering_or_deregistering_drops_the_grant(s):
     name, dm, it = dm_item(s)
     s.call("grant", agent=name, password=PW)

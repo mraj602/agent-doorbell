@@ -14,7 +14,8 @@ Operations that add or replace power (sender add and remove, unlock, grant, appr
 need the password. Operations that only take power away (lock, revoke, reject) don't.
 
 A grant is bound to the agent's registration and subscription: if either changes (re-register,
-`doorbell sub`, deregister), the grant stops working until the owner grants again. The daemon
+`doorbell sub`, deregister), the grant stops working until the owner grants again, also when
+the change is undone. The daemon
 can't tell which process is calling, so a grant works for any caller that names that agent;
 what it bounds is where messages can go.
 """
@@ -104,6 +105,13 @@ def grant_subject(a):
 def sign_grant(d, a, grant_key):
     d.db.execute("INSERT OR REPLACE INTO grants VALUES(?,?,?,?)",
                  (a["identity"], a["name"], seal.grant_mac(grant_key, a["identity"], grant_subject(a)), time.time()))
+
+
+def void_grant(d, a):
+    """The agent's registration or subscription changed: its grant ends for good. Without this,
+    changing the subscription back would revive the grant, and it would then cover items that
+    arrived while the agent listened to more than the owner granted."""
+    d.db.execute("UPDATE grants SET mac='' WHERE agent=?", (a["name"],))
 
 
 def slack_for(d, token):
