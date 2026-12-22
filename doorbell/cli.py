@@ -203,10 +203,10 @@ def build_parser():
                          "needs `wy peers trust doorbell` (Watchyard 1.3.0+); otherwise it exits 4")
     ds.add_argument("--handoff-ok", default="0,8", metavar="CODES",
                     help="exit codes of --handoff that mean handed off (default 0,8)")
-    ds.add_argument("--handoff-retry", default="3,4,7,9", metavar="CODES",
+    ds.add_argument("--handoff-retry", default="3,4,7", metavar="CODES",
                     help="exit codes of --handoff that mean nothing received the batch: with no command after "
                          "--, the items stay queued and are tried again without counting an attempt "
-                         "(default 3,4,7,9, the `wy peers send` ones)")
+                         "(default 3,4,7, the `wy peers send` ones)")
     ds.add_argument("--ack-on-handoff", action="store_true",
                     help="when --handoff exits 0, hold the batch: it isn't handed off again or marked stuck, "
                          "and stays in `doorbell status` until the owner replies or it is acked")

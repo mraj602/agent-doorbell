@@ -492,9 +492,9 @@ doorbell dispatch --name main --dir ~/doorbell-agents/main \
 - Exit codes in `--handoff-ok` (default `0,8`: delivered, or queued for an offline machine)
   mean handed off. Any other exit code (for example nobody holds the tag) runs the command
   after `--` on the same batch, and the dispatcher log shows why the handoff failed. Without a
-  command after `--`, an exit code in `--handoff-retry` (default `3,4,7,9`: what `wy peers send`
-  returns when nobody holds the tag, it can't send from here, the message isn't delivered or the
-  hub is unreachable, or it is held) puts the batch back in the queue without counting an attempt,
+  command after `--`, an exit code in `--handoff-retry` (default `3,4,7`: what `wy peers send`
+  returns when nobody holds the tag, it can't send from here, or the message isn't delivered or
+  the hub is unreachable) puts the batch back in the queue without counting an attempt,
   and the dispatcher tries again after 30 s, doubling to 5 minutes. So an outage doesn't make
   items `stuck`. After any other code the batch waits for its lease and is handed off again.
 - Each batch is handed off once. It stays claimed until it is resolved: your reply shows up in

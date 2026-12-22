@@ -38,8 +38,8 @@ MAX_BACKOFF = 1800
 MAX_HANDOFF_BACKOFF = 300   # a retried handoff costs no tokens
 # Exit codes of --handoff that mean "nothing took the batch, try later": those of `wy peers send`
 # for no holder (3), not allowed to send from here (4), not delivered, e.g. the hub is
-# unreachable (7), and held for approval (9).
-HANDOFF_RETRY = (3, 4, 7, 9)
+# unreachable (7). Not 9 (held for approval): of a send to several sessions, some may have it.
+HANDOFF_RETRY = (3, 4, 7)
 # The largest batch handed off at once. `wy peers send` refuses text over 64 KB; without a limit, a
 # backlog or a few long messages would make every batch fail until all its items are stuck.
 MAX_HANDOFF_BYTES = 60_000

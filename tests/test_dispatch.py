@@ -485,6 +485,17 @@ def test_unreachable_handoff_without_fallback_does_not_use_up_attempts(env, alic
     assert env.items(name)[0]["attempt"] == 1
 
 
+def test_held_handoff_counts_an_attempt(env, alice, tmp_path):
+    # `wy peers send` exits 9 when any receiver is held, though others may have the batch
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "held somewhere", user=alice)
+    env.wait_items(name)
+    cmd, _ = receiver(tmp_path, code=9)
+    env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff", cmd, check=False)
+    assert env.items(name)[0]["attempt"] == 1
+
+
 def test_unreachable_handoff_is_retried_with_a_growing_pause(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "wait", lambda name, new_only=False: {"pending": 1, "unresolved": 0})
     monkeypatch.setattr(runner, "ensure_registered", lambda name, folder: None)

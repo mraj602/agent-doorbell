@@ -54,7 +54,7 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - Items that become `stuck` are reported in one notification per agent, written to the daemon's
   log and audit trail (`doorbell log`), and `status` names their agent.
 - A temporary handoff outage no longer ends in `stuck` items: without a fallback command, an exit
-  code in `--handoff-retry` (default `3,4,7,9`) returns the batch to the queue without counting an
+  code in `--handoff-retry` (default `3,4,7`) returns the batch to the queue without counting an
   attempt, and the handoff is tried again after 30 s, doubling to 5 minutes.
 - The daemon could fail to exit on SIGTERM (seen on Python 3.10 and 3.13): the signal is now
   handled by the event loop instead of raising from wherever the loop happened to be.
