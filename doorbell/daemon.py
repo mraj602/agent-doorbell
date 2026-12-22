@@ -46,6 +46,7 @@ class Daemon:
         if self.db.execute("UPDATE identities SET status='locked' WHERE mode='sealed' AND status='ok'").rowcount:
             self.notify_desktop("Doorbell restarted and is locked; watching resumes when you run: doorbell unlock")
         self.sending_to = set()        # (identity, channel) while a post is in flight
+        self.stopping = False          # SIGTERM came: no new posts
         self.send_lock = asyncio.Lock()      # one send at a time: checks and the post are atomic
         self.password_lock = asyncio.Lock()  # one password check at a time (scrypt is 64 MB each)
         self.cred_lock = asyncio.Lock()      # one change to sealed credentials at a time (renewal included)
@@ -905,6 +906,11 @@ class Daemon:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for t in done:
                 t.result()
+            # Let a post in flight finish (Slack calls time out after 30 s), so it is recorded: else its
+            # item would come back and be answered twice, or its draft would stay "sending" for good.
+            self.stopping = True
+            while self.sending_to:
+                await asyncio.sleep(0.05)
         finally:
             for t in tasks:
                 t.cancel()

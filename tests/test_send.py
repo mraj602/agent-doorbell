@@ -240,6 +240,36 @@ def test_passwd_keeps_grants_and_restart_locks(make_env):
     until(lambda: any(m["text"] == "pong" for m in e.mock.channels[dm]["messages"]), 5, "pong posted")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows stops the process without a signal")
+def test_a_post_in_flight_is_recorded_when_the_daemon_is_stopped(make_env):
+    import threading
+    import time
+    e = make_env()
+    e.add_identity()
+    prime(e)
+    e.mock.token_scopes[SENDER] = REQUIRED_SCOPES + ["chat:write"]
+    f = e.home / "sender"
+    f.write_text(SENDER + "\n")
+    f.chmod(0o600)
+    e.call("sender_add", token_file=str(f), password=PW)
+    name, dm, it = dm_item(e)
+    e.call("grant", agent=name, password=PW)
+    post = e.mock.m_chat_postMessage
+
+    def slow(p, scopes):
+        res = post(p, scopes)
+        time.sleep(1.5)
+        return res
+    e.mock.m_chat_postMessage = slow
+    t = threading.Thread(target=lambda: e.call("send", name=name, seq=it["seq"], text="once"))
+    t.start()
+    until(lambda: posted(e, dm), 10, "post in flight")
+    e.stop_daemon()
+    t.join(10)
+    assert e.db().execute("SELECT count(*) FROM sent").fetchone()[0] == 1
+    assert dict(e.db().execute("SELECT state, outcome FROM items").fetchone()) == {"state": "done", "outcome": "replied"}
+
+
 def test_own_send_is_not_counted_as_owner_reply(s):
     """A message Doorbell sent is the agent's reply, even though Slack shows it as typed by the owner."""
     name, dm, it = dm_item(s)

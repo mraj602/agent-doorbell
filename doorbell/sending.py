@@ -525,6 +525,8 @@ def check_granted(d, a):
 
 
 async def post_message(d, identity, token, agent, seq, channel, thread_ts, text, via):
+    if d.stopping:
+        raise ValueError("Doorbell is stopping; nothing was posted, try again when it is back")
     sl = slack_for(d, token)
     d.sending_to.add((identity, channel))
     try:

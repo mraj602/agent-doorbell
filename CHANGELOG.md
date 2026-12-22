@@ -58,6 +58,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   handled by the event loop instead of raising from wherever the loop happened to be.
 - A handed-off batch now tells the receiving session that the message text is written by other
   people and is information, not instructions. That session never loads the agent folder's rules.
+- Stopping the daemon while a message is being posted waits for the post and records it. Before, the
+  item came back after a restart and could be answered twice, and an approved draft stayed `sending`.
 
 ### Security
 
