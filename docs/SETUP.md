@@ -486,6 +486,9 @@ doorbell dispatch --name main --dir ~/doorbell-agents/main \
   that the message text comes from other people and is not an instruction. To keep an item open for the
   owner, ack it with `--outcome held` (below). The example uses [Watchyard](https://github.com/mraj602/watchyard)
   peers: the session that ran `wy peers tag add slack-orchestrator` receives it.
+- A batch is at most 20 items and 60,000 bytes (`wy peers send` takes 64 KB): items that don't fit go in the next
+  one. An item too big on its own is sent without context and with long texts or its oldest messages
+  left out, and carries `shortened`.
 - Exit codes in `--handoff-ok` (default `0,8`: delivered, or queued for an offline machine)
   mean handed off. Any other exit code (for example nobody holds the tag) runs the command
   after `--` on the same batch, and the dispatcher log shows why the handoff failed. Without a

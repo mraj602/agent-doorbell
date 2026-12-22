@@ -295,8 +295,12 @@ async def op_inbox(d, req):
     new = None
     if req.get("claim") and req.get("only_new"):
         # Just the items this call claims (for handing a batch off exactly once).
-        new = {r["seq"] for r in d.q("SELECT seq FROM items WHERE agent_id=? AND state='pending'", a["id"])}
-    if req.get("claim"):
+        # `limit`: the oldest ones only; the rest stay pending, and cost no Slack calls yet.
+        new = {r["seq"] for r in d.q("SELECT seq FROM items WHERE agent_id=? AND state='pending' ORDER BY seq LIMIT ?",
+                                     a["id"], int(req.get("limit") or -1))}
+        d.db.execute("UPDATE items SET state='claimed', attempts=attempts+1, lease_until=?, updated_at=? WHERE seq IN "
+                     "(%s)" % ",".join("?" * len(new)), (time.time() + d.cfg["lease"], time.time(), *new))
+    elif req.get("claim"):
         d.db.execute("UPDATE items SET state='claimed', attempts=attempts+1, lease_until=?, updated_at=? "
                      "WHERE agent_id=? AND state='pending'", (time.time() + d.cfg["lease"], time.time(), a["id"]))
     rows = d.q("SELECT * FROM items WHERE agent_id=? AND state IN ('pending','claimed') ORDER BY seq", a["id"])

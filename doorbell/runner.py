@@ -40,6 +40,12 @@ MAX_HANDOFF_BACKOFF = 300   # a retried handoff costs no tokens
 # for no holder (3), not allowed to send from here (4), not delivered, e.g. the hub is
 # unreachable (7), and held for approval (9).
 HANDOFF_RETRY = (3, 4, 7, 9)
+# The largest batch handed off at once. `wy peers send` refuses text over 64 KB; without a limit, a
+# backlog or a few long messages would make every batch fail until all its items are stuck.
+MAX_HANDOFF_BYTES = 60_000
+# ... and the most items: the daemon reads each one's context from Slack, within its rate budget, and a
+# claim that takes too long would be lost.
+MAX_HANDOFF_ITEMS = 20
 
 
 def log(msg):
@@ -127,21 +133,56 @@ def release(name, seqs):
         return False
 
 
+def batch_json(name, items, ack):
+    return json.dumps({"doorbell": 1, "agent": name, "resolve": resolve_note(name, [i["seq"] for i in items], held=ack),
+                       "items": items}, ensure_ascii=False)
+
+
+def fits(name, items, ack):
+    return len(batch_json(name, items, ack).encode("utf-8", "replace")) <= MAX_HANDOFF_BYTES
+
+
+def shorten(name, item, ack):
+    """One item that is too big on its own: without context, then with long texts cut, then with
+    only its newest messages. `shortened` says so; the permalinks lead to the rest."""
+    item = {**item, "context": [], "shortened": "too long to hand off whole; read the conversation in Slack"}
+    for limit in (8000, 2000, 500):
+        if fits(name, [item], ack):
+            return item
+        item["messages"] = [{**m, "text": m["text"][:limit] + " [cut]"} if len(m["text"] or "") > limit else m
+                            for m in item["messages"]]
+    while not fits(name, [item], ack) and len(item["messages"]) > 1:
+        item["messages"] = item["messages"][(len(item["messages"]) + 1) // 2:]
+    return item
+
+
+def first_batch(name, items, ack):
+    """The items, oldest first, that fit in one handoff (always at least one)."""
+    n = 1
+    while n < len(items) and fits(name, items[:n + 1], ack):
+        n += 1
+    return items[:n] if fits(name, items[:n], ack) else [shorten(name, items[0], ack)]
+
+
 def hand_off(name, handoff, folder, env, timeout, ok, ack=False, retry=HANDOFF_RETRY):
     """Claim only the new items and pipe them to the handoff command.
     Returns (outcome, seqs): "handed", "empty" (nothing new), "unreachable" (an exit code in
     `retry`) or "failed"."""
     try:
-        items = cli.call("inbox", name=name, claim=True, only_new=True)["items"]
+        items = cli.call("inbox", name=name, claim=True, only_new=True, limit=MAX_HANDOFF_ITEMS)["items"]
     except cli.DaemonDown:
         time.sleep(3)
         return "empty", []
     if not items:
         return "empty", []
+    rest = items
+    items = first_batch(name, items, ack)
     seqs = [it["seq"] for it in items]
-    payload = json.dumps({"doorbell": 1, "agent": name, "resolve": resolve_note(name, seqs, held=ack),
-                          "items": items},
-                         ensure_ascii=False)
+    rest = [it["seq"] for it in rest[len(items):]]
+    if rest:   # they are the next batch
+        log(f"{rest} don't fit in this handoff; they go in the next one")
+        release(name, rest)
+    payload = batch_json(name, items, ack)
     try:
         r = subprocess.run(handoff, shell=True, cwd=folder, env=env, input=payload, text=True,
                            encoding="utf-8", errors="replace", capture_output=True, timeout=min(timeout, 120))

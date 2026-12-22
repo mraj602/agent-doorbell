@@ -203,6 +203,64 @@ def test_handoff_batch_says_how_to_resolve(env, alice, tmp_path):
     assert list(batch)[:4] == ["doorbell", "agent", "resolve", "items"]
 
 
+SMALL_RECEIVER = textwrap.dedent("""
+    import json, sys
+    data = sys.stdin.buffer.read()
+    if len(data) > 65536:   # like wy
+        print("refused: too_big")
+        raise SystemExit(6)
+    with open(sys.argv[1], "a") as f:
+        f.write(json.dumps([it["seq"] for it in json.loads(data)["items"]]) + "\\n")
+""")
+
+
+def test_a_backlog_too_big_for_one_handoff_is_split(make_env, tmp_path):
+    from conftest import until
+    env = make_env(config={"lease": 60})
+    env.add_identity()
+    general = env.mock.add_channel("general")
+    name = env.register({"dms": "all", "channels": [general]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (general,)).fetchone(), 15, "first read")
+    for i in range(4):   # non-ASCII: the limit is in bytes
+        user = env.mock.add_user(f"writer{i}")
+        env.mock.post(env.mock.add_dm(user), "\u00e9" * (12000 if i else 40000), user=user)
+    seqs = [i["seq"] for i in env.wait_items(name, n=4)]
+    (tmp_path / "recv.py").write_text(SMALL_RECEIVER)
+    out = tmp_path / "got.jsonl"
+    p = env.popen("dispatch", "--name", name, "--dir", tmp_path, "--handoff",
+                  f'"{sys.executable}" "{tmp_path / "recv.py"}" "{out}"')
+    try:
+        until(lambda: sorted(s for b in lines(out) for s in b) == seqs, 20, "every item handed off once")
+        assert len(lines(out)) > 1
+        assert {i["attempt"] for i in env.items(name)} == {1}   # waiting for its turn isn't an attempt
+    finally:
+        p.terminate()
+        p.communicate(timeout=15)
+
+
+def test_a_limited_claim_leaves_the_rest_pending(env):
+    name = env.register({"dms": "all"})
+    for i in range(3):
+        user = env.mock.add_user(f"limit{i}")
+        env.mock.post(env.mock.add_dm(user), "hi", user=user)
+    seqs = [i["seq"] for i in env.wait_items(name, n=3)]
+    got = env.call("inbox", name=name, claim=True, only_new=True, limit=2)["items"]
+    assert [i["seq"] for i in got] == seqs[:2]
+    assert [i["seq"] for i in env.call("inbox", name=name, claim=True, only_new=True, limit=2)["items"]] == seqs[2:]
+
+
+@pytest.mark.parametrize("messages", [[60000], [3000] * 40, [50] * 3000])
+def test_one_item_too_big_is_shortened(messages):
+    item = {"seq": 7, "context": [{"text": "c" * 50000}],
+            "messages": [{"ts": str(i), "text": "\u00e9" * n} for i, n in enumerate(messages)]}
+    [short] = runner.first_batch("a", [item, item], False)
+    assert runner.fits("a", [short], False) and short["shortened"] and short["context"] == []
+    assert short["messages"][-1]["ts"] == str(len(messages) - 1)   # the newest is kept
+    small = {**item, "messages": [{"ts": "1", "text": "hi"}], "context": []}
+    assert runner.first_batch("a", [small, small], False) == [small, small]
+
+
 def test_resolve_note_quotes_the_agent_name():
     assert "--name 'my bot; x' --outcome" in runner.resolve_note("my bot; x", [1])
 

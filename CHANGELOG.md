@@ -65,6 +65,9 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - `doorbell service install` quotes a `--handoff` command for systemd (`%`, `$` and backslashes) and
   for launchd (`&`, `<`, `>`). Before, such a command was changed or the service didn't load.
 - The `doorbell ack` command in a handed-off batch quotes the agent name for the shell.
+- A handoff is at most 20 items and 60,000 bytes: a larger backlog is handed off in parts, and one item too big on
+  its own is shortened and says so. Before, `wy peers send` refused such a batch (64 KB) every time,
+  and all its items ended up `stuck`; a few long messages from anyone were enough.
 
 ### Security
 
