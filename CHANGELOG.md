@@ -11,6 +11,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - A long draft or reply in a non-Latin script or with many emoji (from about 5,500 characters)
   was refused with `Separator is found, but chunk is longer than limit`. Any message up to the
   12,000-character limit is now accepted.
+- **Windows:** `--text-file` and the hooks read their input as UTF-8 instead of in the system's code
+  page, which garbled every message that isn't plain Latin text.
 
 ## [0.5.0] - 2026-12-22
 
