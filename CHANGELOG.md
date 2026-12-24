@@ -6,6 +6,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- An agent's reply no longer closes a message that arrived while it was still answering the one
+  before it in the same conversation or thread. That one stays queued. Your own reply still closes
+  both.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

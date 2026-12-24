@@ -625,11 +625,13 @@ class Daemon:
 
     def unseen(self, it):
         """A pending item nobody has taken, queued while the agent had an older one of the same
-        conversation or thread: the agent's reply answers what it took, not this."""
+        conversation or thread: the agent's reply answers what it took, not this. The older one may
+        be claimed, held (`dispatch --ack-on-handoff`: the receiver has it), past its lease or
+        stuck (a slow agent may still answer), or closed after this one came."""
         if it["state"] != "pending" or it["attempts"]:
             return False
         return bool(self.q1("SELECT 1 FROM items WHERE agent_id=? AND channel=? AND thread_key=? AND seq!=? "
-                            "AND attempts>0 AND (state='claimed' OR (state='done' AND updated_at>=?))",
+                            "AND attempts>0 AND (state!='done' OR updated_at>=?)",
                             it["agent_id"], it["channel"], it["thread_key"], it["seq"], it["created_at"]))
 
     def hold(self, seq, note=None):

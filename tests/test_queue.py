@@ -450,3 +450,23 @@ def test_an_agents_reply_leaves_a_message_it_has_not_seen_queued(env, alice, how
     env.items(name, claim=True)
     env.mock.post(dm, "cancelled", user=env.me, app_id="A08SF47R6P4")
     until(lambda: env.items(name) == [], 15, "closed")
+
+
+@pytest.mark.parametrize("how", ["observed", "hook"])
+def test_a_reply_to_a_held_item_leaves_a_newer_message_queued(env, alice, how):
+    """`dispatch --ack-on-handoff` holds what it handed over, so the agent's older item is held."""
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "first", user=alice)
+    [first] = env.wait_items(name, claim=True)
+    env.call("ack", name=name, seqs=[first["seq"]], outcome="held")
+    env.mock.post(dm, "also cancel the release", user=alice)
+    [second] = env.wait_items(name)
+    if how == "hook":
+        env.call("ack", name=name, by="thread", channel=dm, outcome="replied", note="hook")
+    else:
+        env.mock.post(dm, "answer to the first", user=env.me, app_id="A08SF47R6P4")
+        until(lambda: "held" not in env.agent(name)["items"], 15, "the held item closed")
+    [left] = env.items(name)
+    assert left["seq"] == second["seq"] and left["state"] == "pending"
+    assert "held" not in env.agent(name)["items"]
