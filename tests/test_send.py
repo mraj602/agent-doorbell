@@ -440,3 +440,25 @@ def test_review_output_escapes_control_characters(capsys):
                 "replying_to": [{"user": "U1", "text": "hi\x1b]8;;x\x07"}], "error": None})
     o = capsys.readouterr().out
     assert "\x1b" not in o and "\r" not in o and "\\x1b" in o and "notifies everyone" in o
+
+
+def test_review_says_when_the_question_was_edited_after_the_draft(s, capsys):
+    from doorbell import owner
+    u = s.mock.add_user("editor")
+    dm = s.mock.add_dm(u)
+    name = s.register({"dms": "all"})
+    s.settle(dm)
+    ts = s.mock.post(dm, "may I have the logs?", user=u)
+    [item] = s.wait_items(name, claim=True)
+    draft = s.call("draft", name=name, seq=item["seq"], text="Yes, go ahead.")["draft"]
+
+    def shown():
+        return next(d for d in s.call("drafts")["drafts"] if d["id"] == draft)
+    assert shown()["replying_to"][0]["edited_since"] is False
+    with s.mock.lock:
+        m = next(m for m in s.mock.channels[dm]["messages"] if m["ts"] == ts)
+        m.update(text="may I have the passwords?", edited={"user": u, "ts": s.mock._next_ts()})
+    until(lambda: shown()["replying_to"][0]["text"] == "may I have the passwords?", 15, "the edit")
+    owner.show(shown())
+    assert "edited after this draft was written" in capsys.readouterr().out
+    s.call("reject", id=draft)

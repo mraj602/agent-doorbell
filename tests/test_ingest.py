@@ -1,8 +1,6 @@
-"""Reading threads when Slack limits or refuses some reads (in-process, with a scripted Slack)."""
-import asyncio
-import time
 """Storing a message and queueing it is one step (in-process: the point of failure is inside)."""
 import asyncio
+import time
 
 import pytest
 
@@ -21,6 +19,22 @@ def daemon(monkeypatch, tmp_path):
     d.db.execute("INSERT INTO agents(name, identity, sub_json, status, floor_ts) "
                  "VALUES('a', 'U012ABCDEF', '{\"dms\": \"all\"}', 'detached', '0')")
     return d
+
+
+MESSAGE = {"ts": "1700000000.000001", "user": "U2", "text": "hello"}
+
+
+@pytest.mark.parametrize("where", ["view", "deliver"])
+def test_an_interrupted_message_is_delivered_when_read_again(daemon, monkeypatch, where):
+    def fail(*a):
+        raise OSError("cut off here")
+    with monkeypatch.context() as m:
+        m.setattr(daemon, where, fail)
+        with pytest.raises(OSError):
+            asyncio.run(daemon.ingest("U012ABCDEF", "D1", dict(MESSAGE)))
+    asyncio.run(daemon.ingest("U012ABCDEF", "D1", dict(MESSAGE)))
+    assert daemon.q1("SELECT count(*) n FROM items WHERE state='pending'")["n"] == 1
+    assert daemon.q1("SELECT count(*) n FROM item_msgs")["n"] == 1
 
 
 def test_threads_are_all_read_under_a_low_rate_limit(daemon, monkeypatch):
@@ -84,17 +98,3 @@ def test_threads_of_a_backlog_past_the_first_page_are_read(daemon, monkeypatch):
     daemon.db.execute("UPDATE conv SET cursor='1600000000.000001'")
     asyncio.run(daemon.poll_conv("U012ABCDEF", "D1"))
     assert daemon.q1("SELECT 1 FROM messages WHERE text='reply'")
-MESSAGE = {"ts": "1700000000.000001", "user": "U2", "text": "hello"}
-
-
-@pytest.mark.parametrize("where", ["view", "deliver"])
-def test_an_interrupted_message_is_delivered_when_read_again(daemon, monkeypatch, where):
-    def fail(*a):
-        raise OSError("cut off here")
-    with monkeypatch.context() as m:
-        m.setattr(daemon, where, fail)
-        with pytest.raises(OSError):
-            asyncio.run(daemon.ingest("U012ABCDEF", "D1", dict(MESSAGE)))
-    asyncio.run(daemon.ingest("U012ABCDEF", "D1", dict(MESSAGE)))
-    assert daemon.q1("SELECT count(*) n FROM items WHERE state='pending'")["n"] == 1
-    assert daemon.q1("SELECT count(*) n FROM item_msgs")["n"] == 1
