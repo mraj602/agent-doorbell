@@ -640,6 +640,7 @@ def run_owner(args):
     if c == "drafts":
         return out(call("drafts", all=args.all))
     if c == "approve":
+        owner.confirm_failed(call, args.id)
         return out(call("approve", id=args.id, text=args.text, password=owner.ask_password("approve")))
     if c == "reject":
         return out(call("reject", id=args.id))

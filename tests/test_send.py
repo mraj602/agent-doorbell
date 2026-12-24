@@ -440,3 +440,39 @@ def test_review_output_escapes_control_characters(capsys):
                 "replying_to": [{"user": "U1", "text": "hi\x1b]8;;x\x07"}], "error": None})
     o = capsys.readouterr().out
     assert "\x1b" not in o and "\r" not in o and "\\x1b" in o and "notifies everyone" in o
+
+
+def test_a_draft_cut_off_while_sending_is_shown_again(make_env):
+    import sqlite3
+    env = make_env()
+    env.stop_daemon()
+    db = sqlite3.connect(env.home / "doorbell.db")
+    db.execute("INSERT INTO drafts(agent, identity, channel, text, state) "
+               "VALUES('a', 'U012ABCDEF', 'D1', 'hi', 'sending')")
+    db.commit()
+    db.close()
+    env.start()
+    [draft] = env.call("drafts")["drafts"]
+    assert draft["state"] == "failed" and "may have been posted" in draft["error"]
+
+
+def test_approving_a_draft_that_may_have_been_posted_asks_first(monkeypatch, capsys):
+    from doorbell import cli, owner
+    posted = []
+
+    def call(op, **req):
+        if op == "approve":
+            posted.append(req["id"])
+        return {"drafts": [{"id": i, "agent": "a", "state": st, "to": "to Al", "text": "hi", "replying_to": [],
+                            "error": e} for i, st, e in ((1, "failed", "it may have been posted"), (2, "pending", None))]}
+    monkeypatch.setattr(cli, "call", call)
+    monkeypatch.setattr(owner, "require_owner", lambda what: None)
+    monkeypatch.setattr(owner.getpass, "getpass", lambda prompt: PW)
+    monkeypatch.setattr("builtins.input", lambda prompt: "")
+    with pytest.raises(SystemExit, match="Nothing posted"):
+        cli.run(cli.parse_args(["approve", "1"]))
+    assert "may have been posted" in capsys.readouterr().out and posted == []
+    cli.run(cli.parse_args(["approve", "2"]))   # never tried: no question
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    cli.run(cli.parse_args(["approve", "1"]))
+    assert posted == [2, 1]
