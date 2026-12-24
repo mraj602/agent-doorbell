@@ -6,6 +6,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Re-queuing a held or stuck item whose conversation or thread got a newer message no longer leaves
+  two pending items: the newer one is merged into the re-queued one (outcome `merged`).
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

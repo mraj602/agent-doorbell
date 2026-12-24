@@ -519,3 +519,24 @@ def test_unreachable_handoff_is_retried_with_a_growing_pause(monkeypatch, tmp_pa
     with pytest.raises(Stop):
         runner.dispatch("a", [], str(tmp_path), 10, handoff="x")
     assert sleeps == [30, 60, 120, 240, 300, 300]
+
+
+def test_requeuing_a_held_item_merges_the_newer_pending_one(env, alice):
+    from conftest import until
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "first", user=alice)
+    [held] = env.wait_items(name)
+    env.cli("ack", held["seq"], "--name", name, "--outcome", "held")
+    env.mock.post(dm, "second", user=alice)
+    [newer] = env.wait_items(name)
+    res = json.loads(env.cli("requeue", held["seq"]).stdout)
+    assert res == {"requeued": 1, "merged": [newer["seq"]]}
+    [item] = env.items(name)
+    assert item["seq"] == held["seq"] and item["state"] == "pending" and item["attempt"] == 0
+    assert [m["text"] for m in item["messages"]] == ["first", "second"]
+    env.mock.post(dm, "third", user=alice)   # still one item for the conversation
+    until(lambda: len(env.items(name)[0]["messages"]) == 3, what="third message")
+    assert len(env.items(name)) == 1
+    env.cli("ack", held["seq"], "--name", name)
+    assert env.items(name) == []
