@@ -309,8 +309,14 @@ async def op_inbox(d, req):
     return {"agent": a["name"], "items": [await render_item(d, a, it) for it in rows]}
 
 
+# What `ack` accepts. "scheduled" comes from the plugin's hook.
+OUTCOMES = ("replied", "drafted", "reacted", "ignored", "escalated", "handled", "scheduled", "held")
+
+
 async def op_ack(d, req):
     outcome = req.get("outcome") or "handled"
+    if outcome not in OUTCOMES:   # any other word would close the item for good, "hold" included
+        raise ValueError(f"unknown outcome {outcome!r}; use {' | '.join(OUTCOMES)}")
     note = req.get("note")
     seqs = set(req.get("seqs") or [])
     names = [req["name"]] if req.get("name") else None

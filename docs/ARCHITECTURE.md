@@ -164,6 +164,9 @@ The full design, with Slack's limits, measurements and the numbers behind each c
   it becomes `stuck` and you get a desktop notification (also in the daemon's log and `doorbell log`).
   `doorbell stuck` lists stuck items, `requeue` delivers them again, and your reply in Slack or an
   `ack` closes them. A crashed agent loses nothing.
+- **Outcomes:** `ack` takes `replied`, `drafted`, `reacted`, `scheduled`, `ignored`,
+  `escalated`, `handled` (close the item) or `held`. Any other word is refused, so a typo can't
+  close an item.
 - **Held:** an item the receiver keeps for you (`ack --outcome held`, or every handed-off item with
   `dispatch --ack-on-handoff`) has no lease: it isn't delivered again or marked stuck, `status`
   lists it, and your reply in Slack or a later `ack` ends it. A new message in the same thread
