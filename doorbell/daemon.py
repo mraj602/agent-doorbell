@@ -885,10 +885,10 @@ class Daemon:
             await asyncio.sleep(self.cfg["lifecycle_every"])
 
     async def serve(self):
-        from .server import handle
+        from .server import MAX_REQUEST, handle
         self.key = secrets.token_hex(32)
         srv = await asyncio.start_server(lambda r, w: handle(self, r, w), host="127.0.0.1",
-                                         port=self.cfg["port"])
+                                         port=self.cfg["port"], limit=MAX_REQUEST)
         write_private(config.ENDPOINT, json.dumps(
             {"port": srv.sockets[0].getsockname()[1], "key": self.key, "pid": os.getpid()}))
         store.audit(self.db, "daemon_start", pid=os.getpid())
