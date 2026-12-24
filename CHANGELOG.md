@@ -6,6 +6,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `doorbell grant` first lists the agent's open items that its current subscription would not
+  bring (collected while it listened to more) and offers to close them.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

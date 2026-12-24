@@ -663,6 +663,24 @@ def test_login_both_comes_back_locked_and_unlock_catches_up(both):
     assert e.mock.count("conversations.history", dm, since=t) >= 1
 
 
+def test_grant_while_locked_can_go_on_without_the_preview(both, monkeypatch, capsys):
+    """The preview resolves a usergroup through Slack, which a locked Doorbell can't; granting unlocks."""
+    from doorbell import owner
+    e = both
+    e.mock.add_usergroup("team", [e.mock.add_user("mate")])
+    name = e.register({"dms": "followed", "usergroups": ["team"]})
+    restart(e)
+    monkeypatch.setattr(owner, "require_owner", lambda what: None)
+    monkeypatch.setattr("builtins.input", lambda prompt: "")
+    with pytest.raises(SystemExit, match="unlock"):
+        owner.offer_to_close(e.call, name)
+    assert "Could not check" in capsys.readouterr().out
+    restart(e)   # the daemon tries a usergroup once an hour
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    owner.offer_to_close(e.call, name)
+    assert e.call("grant", agent=name, password=PW)["granted"] == name
+
+
 def test_login_both_checks_the_read_scopes(make_env):
     e = make_env()
     scopes = [s for s in BOTH if s != "im:history"]

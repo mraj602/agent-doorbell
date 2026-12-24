@@ -104,7 +104,13 @@ def offer_to_close(call, agent):
     """Before a grant: the open items the agent collected while it listened to more. The grant
     would let it answer them, so show them and offer to close them."""
     require_owner("grant")
-    outside = call("grant_preview", agent=agent)["outside"]
+    try:
+        outside = call("grant_preview", agent=agent)["outside"]
+    except (SystemExit, OSError) as e:   # locked after a restart, or Slack can't be reached
+        print(f"Could not check for open items outside what {safe(agent)} listens to: {safe(str(e))}")
+        if input("Grant without that check? [y/N] ").strip().lower()[:1] != "y":
+            raise SystemExit("Nothing granted. If Doorbell is locked, run `doorbell unlock` first.")
+        return
     if not outside:
         return
     print(f"{len(outside)} open item(s) of {safe(agent)} are outside what it listens to now; "
