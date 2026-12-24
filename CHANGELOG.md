@@ -6,6 +6,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The CLI ended in a Python traceback for a missing subscription or text file, a broken
+  `sub.yaml` or `config.yaml`, a non-number in `--handoff-ok` and `config get` with an unknown
+  key. It now prints one `error:` line.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

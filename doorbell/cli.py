@@ -317,6 +317,10 @@ def main(argv=None):
         raise SystemExit(f"error: {e}")
     except KeyboardInterrupt:
         raise SystemExit(130)
+    except (OSError, ValueError, yaml.YAMLError) as e:   # a missing file, bad YAML, a bad value
+        if args.cmd == "daemon":   # keep the traceback in the service log
+            raise
+        raise SystemExit(f"error: {e}")
 
 
 def strip_dashes(cmd):
@@ -446,6 +450,8 @@ def config_cmd(args):
     current = current or {}
     if args.action == "get":
         cfg = config.load()
+        if args.key and args.key not in cfg:
+            raise SystemExit(f"error: unknown key {args.key!r}; keys: {', '.join(sorted(config.DEFAULTS))}")
         return out({args.key: cfg[args.key]} if args.key else cfg)
     if not args.key or args.key not in config.DEFAULTS:
         raise SystemExit(f"error: unknown key {args.key!r}; keys: {', '.join(sorted(config.DEFAULTS))}")
