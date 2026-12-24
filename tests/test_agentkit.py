@@ -160,3 +160,15 @@ def test_service_files_keep_a_handoff_command_exact(tmp_path):
     assert plistlib.loads(service.launchd_plist("x", u).encode())["ProgramArguments"] == u["argv"]
     line = next(x for x in service.systemd_unit(u).splitlines() if x.startswith("ExecStart="))
     assert '"cat > \\"$$HOME/x y\\" && printf \'%%s\\\\n\' \'it\'\'s\' # <a>"' in line
+
+
+@pytest.mark.parametrize("codes", ["3,7", ""])
+def test_service_dispatcher_passes_handoff_retry(tmp_path, codes):
+    from doorbell import service
+    from doorbell.cli import parse_args
+    a = parse_args(["service", "install", "--dispatch", "bot", "--dir", "x", "--handoff", "h",
+                    "--handoff-retry", codes])
+    argv = service.units("bot", str(tmp_path), [], handoff="h",
+                         handoff_retry=a.handoff_retry)["doorbell-dispatch-bot"]["argv"]
+    assert argv[argv.index("--handoff-retry") + 1] == codes
+    parse_args(argv[argv.index("dispatch"):])   # the dispatcher accepts what the service writes

@@ -220,6 +220,7 @@ def build_parser():
                     "(see `doorbell dispatch --handoff`); the command after -- is then optional. For "
                     "`wy peers send` from a service, run `wy peers trust doorbell` once (Watchyard 1.3.0+)")
     sv.add_argument("--handoff-ok", metavar="CODES", help="exit codes of --handoff that mean handed off")
+    sv.add_argument("--handoff-retry", metavar="CODES", help="see `doorbell dispatch --handoff-retry`")
     sv.add_argument("--ack-on-handoff", action="store_true", help="see `doorbell dispatch --ack-on-handoff`")
     sv.add_argument("command", nargs="*", help="-- then the dispatcher command")
 
@@ -343,7 +344,8 @@ def run(args):
     if c == "service":
         from .service import service
         return service(args.action, args.dispatch, args.dir, strip_dashes(args.command),
-                       handoff=args.handoff, handoff_ok=args.handoff_ok, ack_on_handoff=args.ack_on_handoff)
+                       handoff=args.handoff, handoff_ok=args.handoff_ok, ack_on_handoff=args.ack_on_handoff,
+                       handoff_retry=args.handoff_retry)
     if c == "identity":
         return out(call("identity_add", token_file=args.token_file))
     if c == "login":
