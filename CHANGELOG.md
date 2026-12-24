@@ -6,6 +6,15 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `doorbell sub set mentions_of_me no` (or `off`) left the setting on, because the word was
+  stored as text. `yes`, `no`, `on`, `off`, `true` and `false` now work.
+- A list key written as a single value in `sub.yaml` (`everyone_in: C012ABCDEF`) was accepted
+  and read letter by letter, so the agent silently heard nothing from it. It is now refused
+  with a message naming the key, as are on/off keys that are not true or false, and `sub remove`
+  or several values on a key that takes one value.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

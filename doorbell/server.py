@@ -181,7 +181,8 @@ async def op_sub(d, req):
     if key not in SUB_KEYS:
         raise ValueError(f"unknown key {key}")
     if key in LIST_KEYS:
-        cur = list(sub.get(key) or [])
+        cur = sub.get(key) or []
+        cur = [cur] if isinstance(cur, str) else list(cur)   # a single value stored before it was refused
         if action == "add":
             cur += [v for v in values if v not in cur]
         elif action == "remove":

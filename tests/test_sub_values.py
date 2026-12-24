@@ -28,3 +28,16 @@ def test_register_refuses_a_value_of_the_wrong_type(env, tmp_path, line):
     with pytest.raises(SystemExit, match=line.split(":")[0]):
         env.call("register", name="typed", sub=load_sub(f))
     assert env.agent("typed") is None
+
+
+def test_adding_to_a_single_value_stored_by_an_earlier_version(env):
+    import json
+    import sqlite3
+    name = env.register({"dms": "none"})
+    db = sqlite3.connect(env.home / "doorbell.db", timeout=10)
+    db.execute("UPDATE agents SET sub_json=? WHERE name=?",
+               (json.dumps({"dms": "none", "allow_bots": "B012ABCDEF"}), name))
+    db.commit()
+    db.close()
+    env.cli("sub", "add", "allow_bots", "B034ABCDEF", "--name", name)
+    assert env.agent(name)["sub"]["allow_bots"] == ["B012ABCDEF", "B034ABCDEF"]
