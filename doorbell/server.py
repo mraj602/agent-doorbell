@@ -15,6 +15,9 @@ SUB_KEYS = {"dms", "group_dms", "channels", "everyone_in", "users", "usergroups"
 REQUIRED_SCOPES = {"channels:history", "channels:read", "groups:history", "groups:read", "im:history",
                    "im:read", "mpim:history", "mpim:read", "users:read", "usergroups:read"}
 LIST_KEYS = {"channels", "everyone_in", "users", "usergroups", "allow_bots", "self_channels"}
+BOOL_KEYS = {"group_dms", "mentions_of_me", "threads_im_in"}
+# What `doorbell sub set` accepts for those, as YAML does in sub.yaml.
+BOOL_WORDS = {"true": True, "yes": True, "on": True, "false": False, "no": False, "off": False}
 
 
 async def handle(d, reader, writer):
@@ -59,6 +62,13 @@ async def validate_sub(d, identity, sub):
         raise ValueError(f"unknown subscription keys: {sorted(bad)}")
     if sub.get("dms", "followed") not in ("all", "followed", "none"):
         raise ValueError("dms must be all | followed | none")
+    for k in BOOL_KEYS & set(sub):   # "no" in quotes is a non-empty string, which would mean yes
+        if not isinstance(sub[k], (bool, type(None))):
+            raise ValueError(f"{k} must be true or false, not {sub[k]!r}")
+    for k in LIST_KEYS & set(sub):   # a single string would be read as a list of its letters
+        v = sub[k]
+        if not (v is None or (isinstance(v, list) and all(isinstance(x, str) for x in v))):
+            raise ValueError(f'{k} must be a list, e.g. ["..."], not {v!r}')
     if sub.get("channels") or sub.get("everyone_in") or sub.get("self_channels"):
         if not d.q1("SELECT 1 FROM conv WHERE identity=? LIMIT 1", identity):
             await d.refresh_convlist(identity)
@@ -180,8 +190,9 @@ async def op_sub(d, req):
             cur = values
         sub[key] = cur
     else:
-        val = values[0] if values else None
-        sub[key] = {"true": True, "false": False}.get(str(val).lower(), val)
+        if action == "remove" or len(values) != 1:
+            raise ValueError(f"{key} takes one value: doorbell sub set {key} <value>")
+        sub[key] = BOOL_WORDS.get(values[0].lower(), values[0]) if key in BOOL_KEYS else values[0]
     await validate_sub(d, a["identity"], sub)
     before = await d.poll_set(a["identity"], d.live_agents(a["identity"]))
     d.db.execute("UPDATE agents SET sub_json=? WHERE id=?", (json.dumps(sub), a["id"]))
