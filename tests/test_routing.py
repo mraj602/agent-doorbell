@@ -356,3 +356,31 @@ def test_a_long_thread_burst_and_a_long_channel_backlog_lose_nothing(make_env):
         for i in range(30):
             env.mock.post(busy, f"message {i}", user=u)
     until(lambda: env.db().execute("SELECT count(*) n FROM deliveries").fetchone()["n"] == 51, 45, "every message")
+
+
+def test_a_failed_reply_read_does_not_lose_another_threads_replies(make_env):
+    env = make_env()
+    env.add_identity()
+    ch = env.mock.add_channel("two-threads")
+    name = env.register({"everyone_in": [ch]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (ch,)).fetchone(), 15, "first read")
+    u = env.mock.add_user("u3")
+    older, newer = env.mock.post(ch, "older", user=u), env.mock.post(ch, "newer", user=u)
+    env.wait_items(name)
+    real, failed = env.mock.m_conversations_replies, []
+
+    def flaky(p):   # Slack fails the second thread's read, a few times
+        if p["ts"] == older and len(failed) < 2:
+            failed.append(1)
+            raise KeyError("internal_error")
+        return real(p)
+    env.mock.m_conversations_replies = flaky
+    with env.mock.lock:
+        env.mock.post(ch, "reply in the older one", user=u, thread_ts=older)
+        env.mock.post(ch, "reply in the newer one", user=u, thread_ts=newer)
+
+    def got():
+        rows = env.db().execute("SELECT m.text FROM deliveries d JOIN messages m USING(channel, ts)")
+        return {"reply in the older one", "reply in the newer one"} <= {r["text"] for r in rows}
+    until(got, 30, "both replies")

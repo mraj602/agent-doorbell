@@ -8,6 +8,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ### Fixed
 
+- Thread replies are no longer lost when a later read in the same pass fails (a rate limit or a
+  server error), or the daemon stops in the middle of it.
 - One conversation or thread that Slack can't return (you left the channel, it was deleted, a
   lasting server error) no longer stops every other conversation from being read. It alone is
   tried again later; a deleted thread is no longer watched.

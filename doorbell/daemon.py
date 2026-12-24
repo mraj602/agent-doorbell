@@ -444,7 +444,7 @@ class Daemon:
         new = [m for m in window if m["ts"] > cursor]
         if window and len(new) == len(window) and d.get("has_more"):
             new = await self.all_pages(identity, "conversations.history", channel=ch, oldest=cursor, limit=200)
-        replies = []
+        replies, read_up_to = [], []
         for m in window:
             lr = m.get("latest_reply")
             if not lr:
@@ -457,11 +457,16 @@ class Daemon:
                                            limit=200)
                 replies += [x for x in got if x["ts"] > wm and x["ts"] != m["ts"]]
             mine = int(m.get("user") == identity or identity in (m.get("reply_users") or []))
-            self.upsert_watch(identity, ch, m["ts"], lr, mine)
+            # The watermark moves to latest_reply only after the replies are stored: if a later read
+            # fails, or the daemon stops here, they are read again.
+            self.upsert_watch(identity, ch, m["ts"], wm, mine)
+            read_up_to.append((m["ts"], lr, mine))
             self.db.execute("UPDATE thread_watch SET next_poll=max(next_poll, ?) WHERE identity=? AND channel=? "
                             "AND parent_ts=?", (now + self.cfg["thread_watch_every"], identity, ch, m["ts"]))
         for m in sorted(new + replies, key=lambda m: m["ts"]):
             await self.ingest(identity, ch, m)
+        for parent, lr, mine in read_up_to:
+            self.upsert_watch(identity, ch, parent, lr, mine)
         hot_until = c["hot_until"] or 0
         if new or replies:
             newest = max(m["ts"] for m in new + replies)
