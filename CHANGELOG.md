@@ -6,6 +6,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A new conversation that appeared while Doorbell could not list conversations (a Slack outage, or
+  the daemon being down for more than a few minutes) is now read from the last good listing, so its
+  first messages are not skipped.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
