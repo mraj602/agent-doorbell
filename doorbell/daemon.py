@@ -544,7 +544,8 @@ class Daemon:
             if self.matches(a, await self.view(a), conv, m, key, mention):
                 self.deliver(a, ch, key, m)
 
-    def matches(self, a, v, conv, m, key, mention):
+    def matches(self, a, v, conv, m, key, mention, history=True):
+        """history=False: by the subscription alone, not because the agent already had the thread."""
         if m.get("bot_id") and m["bot_id"] not in v["allow_bots"]:
             return False
         author = m.get("user") or m.get("bot_id")
@@ -565,10 +566,31 @@ class Daemon:
                         a["identity"], ch, key)
             if w and w["mine"] == 1:
                 return True
+            if not history:
+                return False
             if self.q1("SELECT 1 FROM deliveries WHERE agent_id=? AND channel=? AND ts=?", a["id"], ch, key) or \
                self.q1("SELECT 1 FROM items WHERE agent_id=? AND channel=? AND thread_key=?", a["id"], ch, key):
                 return True
         return False
+
+    async def outside_subscription(self, a):
+        """Open items the agent's subscription would not bring now: collected while it listened
+        to more. An item is inside when one of its messages, or its thread's parent, matches."""
+        v, ident = await self.view(a), a["identity"]
+        out = []
+        for it in self.q("SELECT * FROM items WHERE agent_id=? AND state IN ('pending','claimed','held','stuck') "
+                         "ORDER BY seq", a["id"]):
+            ch, key = it["channel"], it["thread_key"]
+            conv = self.q1("SELECT * FROM conv WHERE identity=? AND channel=?", ident, ch)
+            msgs = [json.loads(r["raw"]) for r in self.q(
+                "SELECT raw FROM messages WHERE identity=? AND channel=? AND (ts=? OR ts IN "
+                "(SELECT ts FROM item_msgs WHERE item_seq=?)) ORDER BY ts", ident, ch, key, it["seq"])]
+            if not any((ch in v["self_channels"] and m.get("user") == ident) or
+                       (m.get("user") != ident and self.matches(
+                           a, v, conv, m, key, f"<@{ident}>" in (m.get("text") or ""), history=False))
+                       for m in msgs):
+                out.append((it, msgs))
+        return out
 
     def deliver(self, a, ch, key, m):
         cur = self.db.execute("INSERT OR IGNORE INTO deliveries VALUES(?,?,?,NULL)", (a["id"], ch, m["ts"]))
