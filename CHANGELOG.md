@@ -6,6 +6,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A command no longer crashes when it prints a name or path that the console's code page can't
+  show (Windows, with the output redirected or captured by an agent): the character is printed as
+  an escape such as `\u0434`.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
