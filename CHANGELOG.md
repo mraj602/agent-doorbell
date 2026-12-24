@@ -6,6 +6,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS notifications with a non-ASCII character are shown. They were dropped, among them every
+  alert about a changed subscription, which has a dash in it.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
