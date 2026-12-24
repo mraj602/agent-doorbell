@@ -6,6 +6,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `doorbell sender remove` kept the removed token's sign-in in memory until a restart. Doorbell
+  went on renewing it with Slack and could report that renewing the sending token failed. It is
+  now forgotten at once.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
