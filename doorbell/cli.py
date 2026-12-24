@@ -241,6 +241,11 @@ def build_parser():
     sp.add_parser("doctor", help="check the token, scopes and agent app IDs")
     sp.add_parser("log", help="audit trail").add_argument("--since", type=float, default=86400,
                                                          help="seconds back (default 1 day)")
+    dg = sp.add_parser("digest", help="what came in and what still waits for you, per agent and conversation")
+    dg.add_argument("--since", default="24h", help="how far back closed items are listed, e.g. 30m, 24h, 7d "
+                                                   "(open ones are always listed)")
+    dg.add_argument("--text", action="store_true", help="include message text and ack notes")
+    dg.add_argument("--json", action="store_true", help="print JSON")
     sp.add_parser("stuck", help="list the items no agent resolved (close one with `ack`, or `requeue` it)")
     rt = sp.add_parser("requeue", aliases=["retry"], help="re-queue stuck (or held) items")
     rt.add_argument("seqs", nargs="*", type=int)
@@ -377,6 +382,8 @@ def run(args):
         return out(call("doctor"))
     if c == "log":
         return out(call("log", since=args.since))
+    if c == "digest":
+        return digest_cmd(args)
     if c == "stuck":
         return out(call("stuck"))
     if c in ("retry", "requeue"):
@@ -437,6 +444,21 @@ def sub_cmd(args):
         res["warning"] = ("changed, but there is no subscription file on record to update; run "
                           "`doorbell register` in the agent folder once, or the next `register` may reset it")
     return res
+
+
+def digest_cmd(args):
+    from . import digest
+    since = digest.seconds(args.since)
+    try:
+        res = call("digest", since=since, text=args.text)
+    except SystemExit as e:
+        if str(e) == "error: 'digest'":   # a daemon started before the upgrade
+            raise SystemExit("error: the running daemon is older than this command; restart it "
+                             "(`doorbell service install`)")
+        raise
+    if args.json:
+        return out(res)
+    print(digest.render(res))
 
 
 def config_cmd(args):

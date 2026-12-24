@@ -179,6 +179,9 @@ The full design, with Slack's limits, measurements and the numbers behind each c
    "context": [ "...up to 12 earlier messages of the thread or DM..." ]}
   ```
 
+`doorbell digest` summarises these items per agent and conversation, read-only
+([design/digest.md](design/digest.md)).
+
 ## 7. Acks that don't depend on the model
 
 Models forget to ack, ack the wrong item, crash between replying and acking, or stop with
