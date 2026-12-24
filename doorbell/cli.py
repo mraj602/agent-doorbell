@@ -632,6 +632,7 @@ def run_owner(args):
         new = owner.ask_password("passwd", "New sending password: ", confirm=True)
         return out(call("passwd", identity=args.identity, old_password=old, password=new))
     if c == "grant":
+        owner.offer_to_close(call, args.agent)
         return out(call("grant", agent=args.agent, password=owner.ask_password("grant")))
     if c == "revoke":
         return out(call("revoke", agent=args.agent))

@@ -440,3 +440,29 @@ def test_review_output_escapes_control_characters(capsys):
                 "replying_to": [{"user": "U1", "text": "hi\x1b]8;;x\x07"}], "error": None})
     o = capsys.readouterr().out
     assert "\x1b" not in o and "\r" not in o and "\\x1b" in o and "notifies everyone" in o
+
+
+def test_grant_preview_lists_items_collected_while_listening_to_more(s, monkeypatch, capsys):
+    from doorbell import owner
+    pal, stranger = s.mock.add_user("pal2"), s.mock.add_user("stranger2")
+    pal_dm, dm = s.mock.add_dm(pal), s.mock.add_dm(stranger)
+    name = s.register({"dms": "all"})
+    s.settle(dm)
+    s.settle(pal_dm)
+    s.mock.post(dm, "from before the narrowing", user=stranger)
+    s.mock.post(pal_dm, "still followed", user=pal)
+    wide = s.wait_items(name, n=2, claim=True)
+    assert s.call("grant_preview", agent=name)["outside"] == []
+    s.call("sub", name=name, action="set", key="users", values=[pal], why="narrow")
+    s.call("sub", name=name, action="set", key="dms", values=["followed"], why="narrow")
+    [out] = s.call("grant_preview", agent=name)["outside"]
+    assert out["text"] == "from before the narrowing" and out["permalink"].startswith("https://")
+
+    monkeypatch.setattr(owner, "require_owner", lambda what: None)
+    monkeypatch.setattr("builtins.input", lambda prompt: "")
+    owner.offer_to_close(s.call, name)
+    assert "from before the narrowing" in capsys.readouterr().out
+    assert len(s.items(name)) == 2   # the default leaves them open
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    owner.offer_to_close(s.call, name)
+    assert [i["seq"] for i in s.items(name)] == [i["seq"] for i in wide if i["seq"] != out["seq"]]

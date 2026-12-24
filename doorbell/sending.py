@@ -402,6 +402,25 @@ async def _op_passwd(d, req):
     return {"changed": ident}
 
 
+async def op_grant_preview(d, req):
+    """What a grant would let the agent answer beyond its subscription: open items it collected
+    while it listened to more. Changes nothing."""
+    a = d.q1("SELECT * FROM agents WHERE name=?", req["agent"])
+    if not a:
+        raise ValueError(f"no agent named {req['agent']!r}")
+    team = d.q1("SELECT team_url FROM identities WHERE user_id=?", a["identity"])["team_url"] or ""
+    outside = []
+    for it, msgs in await d.outside_subscription(a):
+        ts = it["last_ts"]
+        link = f"{team}archives/{it['channel']}/p{ts.replace('.', '')}"
+        if it["thread_key"] != "main":
+            link += f"?thread_ts={it['thread_key']}&cid={it['channel']}"
+        outside.append({"seq": it["seq"], "state": it["state"],
+                        "to": draft_target(d, a["identity"], it["channel"]),
+                        "text": one_line(msgs[-1].get("text") if msgs else "")[:120], "permalink": link})
+    return {"outside": outside}
+
+
 async def op_grant(d, req):
     a = d.q1("SELECT * FROM agents WHERE name=?", req["agent"])
     if not a:
@@ -671,6 +690,6 @@ async def op_passwd(d, req):
         return await _op_passwd(d, req)
 
 OPS = {"sender_add": op_sender_add, "login_both": op_login_both, "logout": op_logout, "sender_remove": op_sender_remove, "unlock": op_unlock, "lock": op_lock,
-       "passwd": op_passwd, "grant": op_grant, "revoke": op_revoke, "request_send": op_request_send,
+       "passwd": op_passwd, "grant": op_grant, "grant_preview": op_grant_preview, "revoke": op_revoke, "request_send": op_request_send,
        "draft": op_draft, "send": op_send, "react": op_react, "drafts": op_drafts, "approve": op_approve,
        "reject": op_reject}

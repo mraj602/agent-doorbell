@@ -609,7 +609,9 @@ once, and lets you approve, edit and approve, reject or skip each one. Or use
 `doorbell drafts`, `doorbell approve <id> [--text ...]` and `doorbell reject <id>`.
 
 **Direct sending.** An agent can ask with `doorbell request-send --why "..."` (you get a
-notification). Allow it with `doorbell grant <agent>` (password). A granted agent's
+notification). Allow it with `doorbell grant <agent>` (password). If the agent still has open
+items its current subscription wouldn't bring (collected while it listened to more), `grant`
+lists them first and offers to close them. A granted agent's
 `doorbell send <seq> --text ...` posts as you, but only into the conversation of one of its
 own open items (a channel message is answered in its thread), at most `send_rate_per_hour`
 times an hour (default 20, reactions included). `doorbell react <seq> <emoji>` adds a

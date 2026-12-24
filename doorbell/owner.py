@@ -100,6 +100,25 @@ def show(dr):
         print(f"  ! last attempt failed: {safe(dr['error'])}")
 
 
+def offer_to_close(call, agent):
+    """Before a grant: the open items the agent collected while it listened to more. The grant
+    would let it answer them, so show them and offer to close them."""
+    require_owner("grant")
+    outside = call("grant_preview", agent=agent)["outside"]
+    if not outside:
+        return
+    print(f"{len(outside)} open item(s) of {safe(agent)} are outside what it listens to now; "
+          f"with a grant it could answer them:")
+    for i in outside:
+        print(f"  {i['seq']} ({i['state']}) {safe(i['to'])}: {safe(i['text'])}\n      {i['permalink']}")
+    if input("Close them before granting? [y/N] ").strip().lower()[:1] == "y":
+        res = call("ack", seqs=[i["seq"] for i in outside], outcome="ignored",
+                   note="closed at grant: outside the subscription")
+        print(f"Closed {len(res['acked'])}.")
+    else:
+        print("Left open.")
+
+
 def review(call):
     require_owner("review")
     drafts = call("drafts")["drafts"]
