@@ -26,6 +26,8 @@ from . import config, detect, oauth, store
 from .slackapi import RateLimited, Slack, SlackError, read_creds, read_token
 
 LIVE = ("active", "detached")
+# Slack's answers that last: the conversation or thread is gone or closed to us.
+GONE_ERRORS = {"channel_not_found", "not_in_channel", "is_archived", "thread_not_found"}
 FATAL_ERRORS = {"invalid_auth", "token_revoked", "account_inactive", "not_authed", "missing_scope"}
 
 
@@ -521,8 +523,9 @@ class Daemon:
                 isinstance(e, SlackError) and (e.error in FATAL_ERRORS or e.error in ("token_expired", "locked")):
             raise e
         store.audit(self.db, "poll_error", identity=identity, channel=channel, thread=thread, error=repr(e))
-        # Slack's own answer (left, deleted, archived) lasts; a network or server error may not.
-        return time.time() + (self.cfg["convlist_every"] if isinstance(e, SlackError) else self.cfg["cadence_hot"])
+        # Left or deleted lasts; a network or server error (Slack's internal_error too) may not.
+        gone = isinstance(e, SlackError) and e.error in GONE_ERRORS
+        return time.time() + (self.cfg["convlist_every"] if gone else self.cfg["cadence_hot"])
 
     # ---------- routing ----------
     @staticmethod
