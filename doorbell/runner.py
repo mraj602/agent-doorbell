@@ -14,7 +14,7 @@ fails (nobody holds the tag, the message is refused, ...), the command after -- 
 With no command, an exit code in --handoff-retry (nothing received the batch) puts the items back
 without counting an attempt and tries again with a growing pause, so an outage doesn't make them
 `stuck`. A refusal that may pass (exit 5 or 6: paused, loop guard, rate limit) is treated the
-same way, but only MAX_HANDOFF_LATER times in a row.
+same way, but only MAX_HANDOFF_LATER times in a row, and not when the text itself was refused.
 `wy peers send` only works from inside a Claude Code session (outside one it exits 4,
 not_a_session) unless the owner has run `wy peers trust doorbell` (Watchyard 1.3.0 or later),
 which lets a Doorbell dispatcher send to tag: targets from a service or cron too. Otherwise
@@ -42,9 +42,13 @@ MAX_HANDOFF_BACKOFF = 300   # a retried handoff costs no tokens
 # unreachable (7). Not 9 (held for approval): of a send to several sessions, some may have it.
 HANDOFF_RETRY = (3, 4, 7)
 # ... and those that mean "refused for now": paused or stopped by the loop guard (5), over a rate
-# limit (6). Both codes also cover refusals that don't pass by themselves (not allowed, too big), so
+# limit (6). Both codes also cover refusals that don't pass by themselves (not allowed), so
 # after MAX_HANDOFF_LATER tries in a row (about 100 minutes) each one counts as an attempt again.
 HANDOFF_LATER = (5, 6)
+# ... unless the command says it refused this very text (`wy`: "the text looks like it holds ...", "the
+# text is ... bytes"). Waiting can't help, and giving it back would hold up every newer message, so
+# anyone who can write to the agent could silence it with one such message.
+REFUSED_TEXT = re.compile(r"\bnot delivered: the text (is|looks like)\b", re.I)
 MAX_HANDOFF_LATER = 24
 # The largest batch handed off at once. `wy peers send` refuses text over 64 KB; without a limit, a
 # backlog or a few long messages would make every batch fail until all its items are stuck.
@@ -178,7 +182,7 @@ def first_batch(name, items, ack):
 def hand_off(name, handoff, folder, env, timeout, ok, ack=False, retry=HANDOFF_RETRY):
     """Claim only the new items and pipe them to the handoff command.
     Returns (outcome, seqs): "handed", "empty" (nothing new), "unreachable" (an exit code in
-    `retry`), "later" (one in HANDOFF_LATER) or "failed"."""
+    `retry`), "later" (one in HANDOFF_LATER, not about the text itself) or "failed"."""
     try:
         items = cli.call("inbox", name=name, claim=True, only_new=True, limit=MAX_HANDOFF_ITEMS)["items"]
     except cli.DaemonDown:
@@ -212,7 +216,8 @@ def hand_off(name, handoff, folder, env, timeout, ok, ack=False, retry=HANDOFF_R
     hint = NO_HOLDER_HINT if NO_HOLDER.search(said) else ""
     log(f"handoff failed for {seqs} (exit {rc}){': ' + said if said else ''}{hint}")
     report_handoff(name, False, f"exit {rc}" + (f": {said}" if said else ""))
-    return ("unreachable" if rc in retry else "later" if rc in HANDOFF_LATER else "failed"), seqs
+    later = rc in HANDOFF_LATER and not REFUSED_TEXT.search(said)
+    return ("unreachable" if rc in retry else "later" if later else "failed"), seqs
 
 
 def dispatch(name, command, folder, timeout, once=False, handoff=None, handoff_ok=(0, 8),

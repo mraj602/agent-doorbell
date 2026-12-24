@@ -6,6 +6,14 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `dispatch --handoff` without a fallback command no longer uses up attempts when the handoff is
+  refused for now (exit 5: paused or loop guard; exit 6: rate limit). It tries again with a growing
+  pause, at most 24 times in a row; after that the tries count and the items end up `stuck`. A
+  message whose text is refused (it looks like it holds a secret) counts at once, so it can't hold
+  up the messages after it.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

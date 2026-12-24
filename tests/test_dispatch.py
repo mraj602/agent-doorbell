@@ -535,6 +535,32 @@ def test_a_refused_for_now_handoff_does_not_use_up_attempts(env, alice, tmp_path
         assert item["state"] == "pending" and item["attempt"] == 0
 
 
+@pytest.mark.parametrize("said", ["the text looks like it holds a private key. Remove it and send again only if the user asks.",
+                                  "the text is 70000 bytes; the limit is 65536"])
+def test_a_refused_text_does_not_hold_up_newer_messages(make_env, tmp_path, said):
+    from conftest import until
+    env = make_env(config={"lease": 300})
+    env.add_identity()
+    alice, bob = env.mock.add_user("alice"), env.mock.add_user("bob")
+    dms = env.mock.add_dm(alice), env.mock.add_dm(bob)
+    name = env.register({"dms": "all"})
+    for dm in dms:
+        until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                       (dm,)).fetchone(), 15, "first read")
+    env.mock.post(dms[0], "-----BEGIN", user=alice)
+    env.wait_items(name)
+    (tmp_path / "wy.py").write_text(f"import sys\nsys.stdin.read()\nprint({'not delivered: ' + said!r})\nsys.exit(6)\n")
+    env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff",
+            f'"{sys.executable}" "{tmp_path / "wy.py"}"', check=False)
+    [bad] = env.items(name)   # claimed until its lease ends, and the try counted
+    assert bad["state"] == "claimed" and bad["attempt"] == 1
+    env.mock.post(dms[1], "newer", user=bob)
+    env.wait_items(name, n=2)
+    cmd, out = receiver(tmp_path)
+    env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff", cmd)
+    assert lines(out) == [[["newer"]]]
+
+
 def test_refused_for_now_is_bounded(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "wait", lambda name, new_only=False: {"pending": 1, "unresolved": 0})
     monkeypatch.setattr(runner, "ensure_registered", lambda name, folder: None)
