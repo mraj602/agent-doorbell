@@ -465,7 +465,9 @@ class Daemon:
                 continue
             w = self.q1("SELECT watermark FROM thread_watch WHERE identity=? AND channel=? AND parent_ts=?",
                         identity, ch, m["ts"])
-            wm = w["watermark"] if w and w["watermark"] else (m["ts"] if m["ts"] > cursor else cursor)
+            # A thread already followed but never read starts at its parent, as in poll_watched_threads:
+            # the cursor may have passed a reply while the parent was outside a shorter window.
+            wm = (w["watermark"] or m["ts"]) if w else max(m["ts"], cursor)
             mine = int(m.get("user") == identity or identity in (m.get("reply_users") or []))
             self.upsert_watch(identity, ch, m["ts"], wm, mine)
             self.db.execute("UPDATE thread_watch SET next_poll=max(next_poll, ?) WHERE identity=? AND channel=? "

@@ -304,3 +304,20 @@ def test_a_reply_sent_between_the_window_and_the_backlog_read_is_delivered(slack
     for _ in range(3):
         asyncio.run(d.poll_once())
     assert sent and queued(d) == ["m0", "m1", "m2", "m3", "reply", "next"]
+
+
+def test_a_reply_missed_by_a_short_window_is_delivered_when_its_thread_shows_again(slack):
+    d, mock = slack
+    u, ch = mock.add_user("u"), mock.add_channel("c")
+    register(d, channels=[ch], users=[u])
+    asyncio.run(d.poll_once())
+    parent = mock.post(ch, "my question", user=mock.me)
+    asyncio.run(d.poll_once())
+    d.db.execute("UPDATE thread_watch SET next_poll=?", (time.time() + 3600,))   # its own turn is far off
+    mock.post(ch, "answer", user=u, thread_ts=parent)
+    mock.post(ch, "next", user=u)
+    mock.max_page = 1   # Slack may return fewer messages than asked for
+    asyncio.run(d.poll_once())
+    mock.max_page = None
+    asyncio.run(d.poll_once())
+    assert queued(d) == ["answer", "next"]
