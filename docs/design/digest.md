@@ -25,7 +25,7 @@ plus the closed items whose latest message arrived within `--since` (default `24
 | `stuck` | No agent resolved it | yes |
 | `queued` | Pending or claimed: still with the agent | yes |
 | `answered` | `replied`, `reacted`, `scheduled` or `owner_replied`; or `escalated` or `drafted` followed by a reply | no |
-| `handled` | Closed with `handled`, the default of `ack` | no |
+| `handled` | Closed with `handled`, the default of `ack`, or with a word of your own that an earlier version accepted | no |
 | `ignored` | Closed with `ignored` | no |
 
 The **oldest unanswered item** is the one, in the four unanswered groups, whose first message
@@ -50,7 +50,8 @@ count; a reply posted by an app or by Doorbell does.
 
 ## Text and privacy
 
-Message text and `ack` notes (which often quote the message) appear only with `--text`.
+Message text and `ack` notes (which often quote the message) appear only with `--text`,
+and so does an outcome that isn't one of the known words (`outcome` is `null` without it).
 Without it the output has names, counts, times and permalinks. Text is kept for closed items
 only as long as `message_retention`. Terminal output drops control and invisible format
 characters from names and text.

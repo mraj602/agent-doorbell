@@ -103,3 +103,22 @@ def test_durations():
 
 def test_output_has_no_control_or_reordering_characters():
     assert digest.clean("a\x1b[31m\u202eb\nc") == "a[31mb c"
+
+
+def test_an_outcome_in_free_words_is_no_way_around_text(box):
+    import sqlite3
+    seq = box.item("hello")[0]
+    box.env.call("ack", name=box.name, seqs=[seq], outcome="handled")
+    db = sqlite3.connect(box.env.home / "doorbell.db", timeout=10)
+    db.execute("UPDATE items SET outcome='told them the launch code' WHERE seq=?", (seq,))   # an older version
+    db.commit()
+    db.close()
+    res = box.get()
+    assert "launch" not in json.dumps(res) and box.statuses(res)[seq] == "handled"
+    assert "launch code" in json.dumps(box.get(text=True))
+
+
+@pytest.mark.parametrize("since,code", [("yesterday", 1), ("9" * 400, 0), ("99999999d", 0)])
+def test_odd_durations_never_end_in_a_traceback(env, since, code):
+    r = env.cli("digest", "--since", since, check=False)
+    assert r.returncode == code and "Traceback" not in r.stderr

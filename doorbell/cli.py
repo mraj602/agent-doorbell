@@ -448,7 +448,10 @@ def sub_cmd(args):
 
 def digest_cmd(args):
     from . import digest
-    since = digest.seconds(args.since)
+    try:
+        since = digest.seconds(args.since)
+    except ValueError as e:
+        raise SystemExit(f"error: {e}")
     try:
         res = call("digest", since=since, text=args.text)
     except SystemExit as e:

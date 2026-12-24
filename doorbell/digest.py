@@ -10,6 +10,8 @@ import unicodedata
 
 UNANSWERED = ("waiting", "held", "stuck", "queued")
 GROUPS = UNANSWERED + ("answered", "handled", "ignored")
+ANSWERS = ("replied", "reacted", "scheduled", "owner_replied")
+OUTCOMES = ANSWERS + ("escalated", "drafted", "handled", "ignored")
 LABELS = {"waiting": "waiting for you"}
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -47,7 +49,9 @@ def group_of(d, a, it, stamps):
     if outcome in ("escalated", "drafted"):
         sent = d.q1("SELECT 1 FROM drafts WHERE item_seq=? AND state='sent'", it["seq"])
         return "answered" if sent or replied_since(d, a, it, stamps) else "waiting"
-    return outcome if outcome in ("ignored", "handled") else "answered"
+    if outcome in ANSWERS:
+        return "answered"
+    return "ignored" if outcome == "ignored" else "handled"   # `ack` once took any word
 
 
 def who(d, uid):
@@ -58,16 +62,19 @@ def who(d, uid):
 def collect(d, since, text=False):
     from .server import permalink
     now = time.time()
-    lo = now - since
+    lo = max(0.0, now - since)
     totals = dict.fromkeys(GROUPS, 0)
     agents, oldest = [], None
+    stamps_of = {}   # read once: item_msgs has no index by item, and the daemon waits meanwhile
+    for r in d.q("SELECT item_seq, ts FROM item_msgs ORDER BY ts"):
+        stamps_of.setdefault(r["item_seq"], []).append(r["ts"])
     for a in d.q("SELECT * FROM agents ORDER BY name"):
         team = d.q1("SELECT team_url FROM identities WHERE user_id=?", a["identity"])
         team_url = (team["team_url"] if team else None) or ""
         convs = {}
         for it in d.q("SELECT * FROM items WHERE agent_id=? AND (state!='done' OR CAST(last_ts AS REAL)>=?) "
                       "ORDER BY seq", a["id"], lo):
-            stamps = sorted(r["ts"] for r in d.q("SELECT ts FROM item_msgs WHERE item_seq=?", it["seq"]))
+            stamps = stamps_of.get(it["seq"], [])
             first = stamps[0] if stamps else it["last_ts"]
             group = group_of(d, a, it, stamps)
             ch = it["channel"]
@@ -79,14 +86,16 @@ def collect(d, since, text=False):
                                     "with": who(d, c["other_user"]) if c else None,
                                     "totals": dict.fromkeys(GROUPS, 0), "items": []}
             thread = it["thread_key"] if it["thread_key"] != "main" else None
-            row = {"seq": it["seq"], "status": group, "outcome": it["outcome"], "messages": len(stamps),
+            row = {"seq": it["seq"], "status": group, "messages": len(stamps),
                    "first_ts": first, "last_ts": it["last_ts"],
                    "permalink": permalink(team_url, ch, first, thread)}
+            # A free-form outcome may quote the message, like a note.
+            row["outcome"] = it["outcome"] if text or it["outcome"] in OUTCOMES else None
             if text:
                 row["note"] = it["note"]
-                row["text"] = [{"user": who(d, m["user"] or m["bot_id"]), "text": m["text"]} for m in d.q(
-                    "SELECT m.user, m.bot_id, m.text FROM item_msgs im JOIN messages m ON m.channel=im.channel "
-                    "AND m.ts=im.ts AND m.identity=? WHERE im.item_seq=? ORDER BY m.ts", a["identity"], it["seq"])]
+                msgs = [d.q1("SELECT user, bot_id, text FROM messages WHERE identity=? AND channel=? AND ts=?",
+                             a["identity"], ch, ts) for ts in stamps]
+                row["text"] = [{"user": who(d, m["user"] or m["bot_id"]), "text": m["text"]} for m in msgs if m]
             conv["items"].append(row)
             conv["totals"][group] += 1
             totals[group] += 1
