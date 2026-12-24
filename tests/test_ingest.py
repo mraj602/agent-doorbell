@@ -285,3 +285,22 @@ def test_an_agent_registered_while_locked_misses_nothing_when_another_one_follow
     register(d, "b", everyone_in=[ch])
     asyncio.run(d.poll_once())
     assert queued(d) == ["for a"]
+
+
+def test_a_reply_sent_between_the_window_and_the_backlog_read_is_delivered(slack, monkeypatch):
+    d, mock = slack
+    u, ch, api, sent = mock.add_user("u"), mock.add_channel("c"), d.api, []
+    d.cfg["history_page"] = 2
+    register(d, everyone_in=[ch])
+    asyncio.run(d.poll_once())
+    parent = [mock.post(ch, f"m{i}", user=u) for i in range(4)][-1]
+
+    async def busy(identity, method, **p):
+        if method == "conversations.history" and p.get("oldest") and not sent:   # the backlog read
+            sent.append(clock_past(mock.post(ch, "reply", user=u, thread_ts=parent)))
+            mock.post(ch, "next", user=u)
+        return await api(identity, method, **p)
+    monkeypatch.setattr(d, "api", busy)
+    for _ in range(3):
+        asyncio.run(d.poll_once())
+    assert sent and queued(d) == ["m0", "m1", "m2", "m3", "reply", "next"]

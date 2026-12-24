@@ -452,7 +452,10 @@ class Daemon:
         cursor = c["cursor"]   # never NULL here: poll_once sets it when the conversation joins the poll set
         new = [m for m in window if m["ts"] > cursor]
         if window and len(new) == len(window) and d.get("has_more"):
-            new = await self.all_pages(identity, "conversations.history", channel=ch, oldest=cursor, limit=200)
+            # Only up to the window's newest message. The pages are read later: with a message from in
+            # between, the cursor would pass a reply that this window's latest_reply doesn't show yet.
+            new = [m for m in await self.all_pages(identity, "conversations.history", channel=ch, oldest=cursor,
+                                                   limit=200) if m["ts"] <= window[0]["ts"]]
         threads = []
         # Also the parents a backlog brought that are already outside the window: nobody else reads them.
         older = [m for m in new if window and m["ts"] < window[-1]["ts"]]
