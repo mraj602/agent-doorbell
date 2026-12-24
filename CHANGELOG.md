@@ -6,6 +6,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `service install` on Linux cut the service's `PATH` at its first space (usual on WSL, with
+  `/mnt/c/Program Files/...`), so a dispatcher could fail to find the agent CLI or its tools.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

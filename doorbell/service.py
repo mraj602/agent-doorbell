@@ -56,7 +56,7 @@ def systemd_quote(arg):
 def systemd_environment(name, value):
     """One Environment= assignment. Unquoted, a space ends it (WSL's PATH has
     "/mnt/c/Program Files/..."); quoted, systemd still expands % and backslashes, not $."""
-    for a, b in (("\\", "\\\\"), ('"', '\\"'), ("%", "%%")):
+    for a, b in (("\\", "\\\\"), ('"', '\\"'), ("\n", "\\n"), ("%", "%%")):
         value = value.replace(a, b)
     return f'Environment="{name}={value}"'
 
