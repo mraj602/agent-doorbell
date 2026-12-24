@@ -15,6 +15,10 @@ HOME = Path(os.environ.get("DOORBELL_HOME", _default_home()))
 ENDPOINT = Path(os.environ.get("DOORBELL_ENDPOINT", HOME / "endpoint.json"))
 DB = HOME / "doorbell.db"
 CONFIG_FILE = HOME / "config.yaml"
+# The longest request line the daemon reads, in bytes. A message of sending.MAX_TEXT characters can
+# take 12 bytes each once JSON-escaped. Any local user can make the daemon hold this much per
+# connection before the access key is checked, so it isn't larger than needed.
+MAX_REQUEST = 256 * 1024
 
 DEFAULTS = {
     # Slack Web API base URL. Tests point this at a local mock.

@@ -1,6 +1,7 @@
 """doorbell CLI: talks to doorbelld over 127.0.0.1 with the access key in endpoint.json. Also hosts the Claude Code hooks."""
 import argparse
 import json
+import locale
 import os
 import socket
 import sys
@@ -33,7 +34,11 @@ def call(op, **req):
         raise DaemonDown("doorbelld is not running (nothing listening at the address in "
                          f"{config.ENDPOINT}). Start it with `doorbell service install` or `doorbell daemon`.")
     s.settimeout(None if op == "wait" else 120)
-    s.sendall((json.dumps({"op": op, "auth": key, **req}) + "\n").encode())
+    line = (json.dumps({"op": op, "auth": key, **req}) + "\n").encode()
+    if len(line) > config.MAX_REQUEST:
+        s.close()
+        raise SystemExit("error: the request is too long (a message can have 12,000 characters)")
+    s.sendall(line)
     buf = b""
     while not buf.endswith(b"\n"):
         chunk = s.recv(65536)
@@ -82,7 +87,7 @@ def hook_post_tool_use():
     """After the agent posts, drafts or reacts in Slack, ack the matching queue items at once.
     Only in an agent folder, and only that agent's items: a Slack reply from any other session
     leaves the queue alone."""
-    ev = json.load(sys.stdin)
+    ev = json.load(sys.stdin.buffer)
     name = folder_agent(ev)
     if not name:
         return
@@ -101,7 +106,7 @@ def hook_post_tool_use():
 
 def hook_stop():
     """Block the agent from ending its turn while it holds claimed-but-unresolved items."""
-    ev = json.load(sys.stdin)
+    ev = json.load(sys.stdin.buffer)
     name = folder_agent(ev)
     if not name or ev.get("stop_hook_active"):
         return
@@ -599,9 +604,13 @@ def logout(args):
 def read_text(args):
     if args.text is not None:
         return args.text
-    if args.text_file == "-":
-        return sys.stdin.read()
-    return Path(args.text_file).read_text()
+    # As UTF-8, not in the system's code page (Windows), which garbles all but Latin text.
+    raw = sys.stdin.buffer.read() if args.text_file == "-" else Path(args.text_file).read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode(locale.getpreferredencoding(False), "replace")
+    return text.replace("\r\n", "\n")
 
 
 def run_owner(args):
