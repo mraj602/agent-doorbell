@@ -6,6 +6,13 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `config.yaml`, `.doorbell-agent`, the files `init-agent` writes and the service files are UTF-8
+  on every system. On Windows they used the system code page: a non-Latin `send_footer` was
+  garbled or stopped Doorbell from starting, and `init-agent --owner` with such a name crashed.
+  A byte order mark in `.doorbell-agent` is no longer read as part of the name.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

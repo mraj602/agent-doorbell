@@ -12,11 +12,17 @@ OPTIONS_FILE = "register.yaml"
 OPTION_KEYS = ("resume", "idle_ttl", "max_catchup", "on_manual_reply")
 
 
+def read_marker(path):
+    """The agent name in a `.doorbell-agent` file. UTF-8, with or without the byte order mark that
+    Windows editors add."""
+    with open(path, encoding="utf-8-sig") as f:
+        return f.read().strip()
+
+
 def is_agent_folder(path, name):
     marker = os.path.join(path, ".doorbell-agent")
     if os.path.exists(marker):
-        with open(marker, encoding="utf-8") as f:
-            return f.read().strip() == name
+        return read_marker(marker) == name
     return os.path.exists(os.path.join(path, "sub.yaml"))
 
 
