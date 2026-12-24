@@ -565,3 +565,23 @@ def test_close_answered_lists_stuck_items_you_already_answered(make_env):
     assert '"closed"' in r.stdout
     assert [i["seq"] for i in env.call("status")["stuck"]] == [by_channel[dms[1]]]
     assert env.mock.count("chat.postMessage") == posts
+
+
+def test_close_answered_says_when_it_could_not_read_everything(monkeypatch, tmp_path):
+    import asyncio
+    from doorbell import config, server
+    from doorbell.daemon import Daemon
+    for k, f in (("HOME", ""), ("DB", "doorbell.db"), ("CONFIG_FILE", "config.yaml")):
+        monkeypatch.setattr(config, k, tmp_path / f)
+    d = Daemon()
+    d.db.execute("INSERT INTO agents(id, name, identity, status) VALUES(1, 'a', 'U012ABCDEF', 'detached')")
+    d.db.execute("INSERT INTO items(agent_id, channel, thread_key, state, last_ts) "
+                 "VALUES(1, 'C1', '1700000000.000001', 'stuck', '1700000000.000002')")
+
+    async def api(ident, method, cursor=None, **p):
+        n = int(cursor or 0) + 1
+        return {"messages": [{"ts": f"1700000001.{n:06d}", "user": "U2", "text": "x"}],
+                "response_metadata": {"next_cursor": str(n)}}
+    monkeypatch.setattr(d, "api", api)
+    res = asyncio.run(server.op_stuck_answered(d, {}))
+    assert res["answered"] == [] and [u["seq"] for u in res["unchecked"]] == [1]

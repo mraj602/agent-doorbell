@@ -544,8 +544,10 @@ async def answer_to(d, agent, it):
     message in the conversation or in a thread under one of the item's messages. Reads only."""
     ident, ch, last = agent["identity"], it["channel"], it["last_ts"]
     to_self = ch in (await d.view(agent))["self_channels"]
+    unread = False
 
     async def first(method, **params):
+        nonlocal unread
         cursor = None
         for _ in range(ANSWER_PAGES):
             r = await d.api(ident, method, channel=ch, oldest=last, limit=200, cursor=cursor, **params)
@@ -556,14 +558,17 @@ async def answer_to(d, agent, it):
             cursor = (r.get("response_metadata") or {}).get("next_cursor")
             if not cursor:
                 return None
+        unread = True
         return None
 
     if it["thread_key"] != "main":
-        return await first("conversations.replies", ts=it["thread_key"])
-    found = await first("conversations.history")
+        found = await first("conversations.replies", ts=it["thread_key"])
+    else:
+        found = await first("conversations.history")
     if found:
         return found
-    for r in d.q("SELECT ts FROM item_msgs WHERE item_seq=? ORDER BY ts DESC LIMIT 20", it["seq"]):
+    msgs = d.q("SELECT ts FROM item_msgs WHERE item_seq=? ORDER BY ts DESC LIMIT 20", it["seq"])
+    for r in msgs if it["thread_key"] == "main" else []:
         try:
             found = await first("conversations.replies", ts=r["ts"])
         except SlackError as e:
@@ -571,6 +576,8 @@ async def answer_to(d, agent, it):
                 raise
         if found:
             return found
+    if unread:
+        raise ValueError(f"more than {ANSWER_PAGES} pages of messages since; look in Slack")
     return None
 
 
