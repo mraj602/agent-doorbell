@@ -2,6 +2,7 @@
 import pytest
 
 from conftest import clock_past, until
+import time
 
 
 def texts(item):
@@ -298,3 +299,26 @@ def test_self_channels_validation_and_live_add(env):
     assert env.agent(name)["sub"]["self_channels"] == [me_only]
     env.mock.post(me_only, "hello agent", user=env.me)
     assert texts(env.wait_items(name)[0]) == ["hello agent"]
+
+
+@pytest.mark.parametrize("how", ["outage", "restart"])
+def test_a_conversation_opened_while_the_list_could_not_be_read_loses_nothing(make_env, how):
+    env = make_env()
+    env.add_identity()
+    seen = env.mock.add_channel("seen")
+    name = env.register({"dms": "all", "channels": [seen]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (seen,)).fetchone(), 15, "first read")
+    if how == "outage":
+        env.mock.errors["users.conversations"] = "internal_error"
+    else:
+        env.stop_daemon()
+    u = env.mock.add_user("newcomer")
+    env.mock.post(env.mock.add_dm(u), "first contact", user=u)
+    time.sleep(3)   # longer than two list refreshes (0.5 s apart here)
+    if how == "outage":
+        del env.mock.errors["users.conversations"]
+    else:
+        env.start()
+    [item] = env.wait_items(name)
+    assert texts(item) == ["first contact"]

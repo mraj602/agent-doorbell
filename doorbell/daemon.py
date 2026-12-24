@@ -341,8 +341,10 @@ class Daemon:
     # ---------- conversation list + poll set ----------
     async def refresh_convlist(self, identity):
         first = not self.q1("SELECT 1 FROM conv WHERE identity=? LIMIT 1", identity)
-        previous = self.last_convlist.get(identity)
-        self.last_convlist[identity] = time.time()
+        # The last listing that worked, kept across restarts (last_convlist only throttles attempts).
+        row = self.q1("SELECT at FROM convlist WHERE identity=?", identity)
+        previous = row["at"] if row else None
+        started = self.last_convlist[identity] = time.time()
         chans = []
         cursor = None
         while True:
@@ -353,7 +355,7 @@ class Daemon:
             if not cursor:
                 break
         # A conversation that appears after the first load is new: read it from before the
-        # previous refresh (when it wasn't listed yet), so its first messages aren't skipped even
+        # previous successful refresh (when it wasn't listed yet), so its first messages aren't skipped even
         # when this refresh ran late.
         since = time.time() - 2 * self.cfg["convlist_every"]
         if previous:
@@ -366,6 +368,7 @@ class Daemon:
                 "INSERT INTO conv(identity, channel, kind, other_user, name, cursor) VALUES(?,?,?,?,?,?) "
                 "ON CONFLICT(identity, channel) DO UPDATE SET name=excluded.name",
                 (identity, c["id"], kind, c.get("user"), c.get("name"), new_cursor))
+        self.db.execute("INSERT OR REPLACE INTO convlist VALUES(?,?)", (identity, started))
 
     async def poll_set(self, identity, agents):
         convs = {r["channel"]: r for r in self.q("SELECT * FROM conv WHERE identity=?", identity)}
