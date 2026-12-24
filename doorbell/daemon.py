@@ -69,6 +69,7 @@ class Daemon:
         self.search_ok = {}        # identity -> last known "token has search:read" (see detect.has_search)
         self.no_search = {}        # identity -> the Slack client that got missing_scope from search
         self.cfg_mtime = self.config_stamp()
+        self.clock_offset = time.time() - time.monotonic()
 
     # ---------- small helpers ----------
     def q(self, sql, *a):
@@ -738,12 +739,31 @@ class Daemon:
     async def poll_loop(self):
         while True:
             try:
+                self.check_clock()
                 await self.poll_once()
             except RateLimited:
                 pass
             except Exception as e:  # keep the daemon alive; surface the error in status/audit
                 store.audit(self.db, "poll_error", error=repr(e))
             await asyncio.sleep(self.cfg["poll_tick"])
+
+    def check_clock(self):
+        """The wall clock was set back: move every "when next" and "until" back with it, or nothing
+        would be read for as long as the jump. (A jump forward only makes things due early.)"""
+        offset = time.time() - time.monotonic()
+        back, self.clock_offset = self.clock_offset - offset, offset
+        if back <= 30:
+            return
+        for table, cols in (("conv", ("next_poll", "hot_until")), ("thread_watch", ("next_poll", "hot_until", "expires")),
+                            ("items", ("lease_until",)), ("agents", ("last_seen", "inactive_since", "last_alert"))):
+            for col in cols:
+                self.db.execute(f"UPDATE {table} SET {col}={col}-? WHERE {col}>0", (back,))
+        for times in (self.pause_until, self.next_sweep, self.last_convlist, self.last_usergroups,
+                      self.last_userlist, self.thread_slot):
+            for k in times:
+                times[k] -= back
+        self.calls = deque(t - back for t in self.calls)
+        store.audit(self.db, "clock_set_back", seconds=round(back))
 
     async def poll_once(self):
         live = self.live_agents()

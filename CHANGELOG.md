@@ -6,6 +6,10 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Setting the computer's clock back no longer stops Doorbell reading Slack for as long as the jump.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
