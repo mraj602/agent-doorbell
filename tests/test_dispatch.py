@@ -519,3 +519,37 @@ def test_unreachable_handoff_is_retried_with_a_growing_pause(monkeypatch, tmp_pa
     with pytest.raises(Stop):
         runner.dispatch("a", [], str(tmp_path), 10, handoff="x")
     assert sleeps == [30, 60, 120, 240, 300, 300]
+
+
+@pytest.mark.parametrize("code", [5, 6])
+def test_a_refused_for_now_handoff_does_not_use_up_attempts(env, alice, tmp_path, code):
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "while paused", user=alice)
+    env.wait_items(name)
+    cmd, _ = receiver(tmp_path, code=code)
+    for _ in range(3):   # more than max_attempts
+        r = env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff", cmd, check=False)
+        assert r.returncode == 1 and "stays queued" in r.stdout
+        [item] = env.items(name)
+        assert item["state"] == "pending" and item["attempt"] == 0
+
+
+def test_refused_for_now_is_bounded(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "wait", lambda name, new_only=False: {"pending": 1, "unresolved": 0})
+    monkeypatch.setattr(runner, "ensure_registered", lambda name, folder: None)
+    monkeypatch.setattr(runner, "MAX_HANDOFF_LATER", 3)
+    calls, released, sleeps = [], [], []
+
+    def hand_off(*a):
+        calls.append(1)
+        if len(calls) > 6:
+            raise Stop
+        return "later", [1]
+    monkeypatch.setattr(runner, "hand_off", hand_off)
+    monkeypatch.setattr(runner, "release", lambda name, seqs: released.append(1) or True)
+    monkeypatch.setattr(runner.time, "sleep", sleeps.append)
+    with pytest.raises(Stop):
+        runner.dispatch("a", [], str(tmp_path), 10, handoff="x")
+    # given back three times; after that the claim stands, so it counts towards `stuck`
+    assert len(released) == 3 and sleeps == [30, 60, 120]
