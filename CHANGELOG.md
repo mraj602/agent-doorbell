@@ -15,7 +15,7 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   lasting server error) no longer stops every other conversation from being read. It alone is
   tried again later; a deleted thread is no longer watched.
 - No more lost messages after a long gap or a burst: replies past the first 200 of a thread and
-  conversation messages past the first 1000 are now read too.
+  conversation messages past the first 1000 are now read too, and so are the threads under them.
 
 ## [0.5.0] - 2026-12-22
 

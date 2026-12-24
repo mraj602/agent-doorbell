@@ -445,7 +445,9 @@ class Daemon:
         if window and len(new) == len(window) and d.get("has_more"):
             new = await self.all_pages(identity, "conversations.history", channel=ch, oldest=cursor, limit=200)
         threads = []
-        for m in window:
+        # Also the parents a backlog brought that are already outside the window: nobody else reads them.
+        older = [m for m in new if window and m["ts"] < window[-1]["ts"]]
+        for m in window + older:
             lr = m.get("latest_reply")
             if not lr:
                 continue
@@ -465,7 +467,14 @@ class Daemon:
         # read: under a low rate limit each pass gets further instead of starting over.
         replies = []
         for parent, wm, lr in threads:
-            got = await self.all_pages(identity, "conversations.replies", channel=ch, ts=parent, oldest=wm, limit=200)
+            try:
+                got = await self.all_pages(identity, "conversations.replies", channel=ch, ts=parent, oldest=wm,
+                                           limit=200)
+            except Exception as e:   # this thread only: its watermark stays, poll_watched_threads tries it again
+                later = self.read_failed(e, identity, ch, parent)
+                self.db.execute("UPDATE thread_watch SET next_poll=?, hot_until=? WHERE identity=? AND channel=? "
+                                "AND parent_ts=?", (later, later + self.cfg["hot_for"], identity, ch, parent))
+                continue
             got = sorted((x for x in got if x["ts"] > wm and x["ts"] != parent), key=lambda m: m["ts"])
             for m in got:
                 await self.ingest(identity, ch, m)
