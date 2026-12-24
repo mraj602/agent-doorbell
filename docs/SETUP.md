@@ -520,7 +520,8 @@ doorbell dispatch --name main --dir ~/doorbell-agents/main \
   tool), or it always falls back to the command after `--`. Without a command after `--`, a
   dispatcher whose handoff can't send hands off nothing: the items stay queued.
 - As a service: `doorbell service install --dispatch main --dir ~/doorbell-agents/main
-  --handoff 'wy peers send tag:<tag> --one --stdin'` (add `-- <command>` for a fallback).
+  --handoff 'wy peers send tag:<tag> --one --stdin'` (add `-- <command>` for a fallback). The
+  service takes `--handoff-ok`, `--handoff-retry` and `--ack-on-handoff` like `dispatch` does.
 - **Keep the receiving session running.** Claude Code retires a background session that is idle
   with nothing in flight after about an hour (about 8 hours when it is bridged to Remote
   Control). A receiver that only waits for pushed handoffs looks idle, so it gets retired; then

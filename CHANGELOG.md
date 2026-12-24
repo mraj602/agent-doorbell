@@ -6,6 +6,10 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `doorbell service install --handoff-retry`, passed on to the dispatcher like `--handoff-ok`.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
