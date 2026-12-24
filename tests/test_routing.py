@@ -368,10 +368,38 @@ def test_context_of_a_long_thread_is_its_latest_messages(env, alice):
         env.mock.post(ch, f"r{i}", user=alice, thread_ts=parent)
     until(lambda: sum(len(i["messages"]) for i in env.items(name)) == 61, 45, "the thread")
     env.call("ack", name=name, seqs=[i["seq"] for i in env.items(name)])
-    env.mock.post(ch, "newest", user=alice, thread_ts=parent)
-    [item] = env.wait_items(name)
+    ts = env.mock.post(ch, "newest", user=alice, thread_ts=parent)
+    env.wait_stored(ch, ts)
+    def reads():   # those of `inbox`; the poller asks for 200
+        with env.mock.lock:
+            return sum(1 for c in env.mock.calls if c["method"] == "conversations.replies"
+                       and c["params"]["channel"] == ch and c["params"]["limit"] == "999")
+    before = reads()
+    [item] = env.items(name)
     assert texts(item) == ["newest"]
     assert [m["text"] for m in item["context"]] == [f"r{i}" for i in range(48, 60)]
+    assert reads() == before + 1   # however long the thread is
+
+
+@pytest.mark.parametrize("length, want", [(30, range(18, 30)), (3000, range(2990, 3000))])
+def test_context_of_a_thread_doorbell_never_stored_costs_a_bounded_number_of_reads(length, want):
+    """In-process: replies one hour apart, so a day holds 24; Slack pages of 100."""
+    import asyncio
+    from types import SimpleNamespace
+    from doorbell import server
+    step = 3600 if length == 30 else 8640   # ten in the last day
+    replies = [{"ts": f"{1700000000 + step * (i + 1)}.000001", "text": f"r{i}"} for i in range(length)]
+    first, calls = f"{1700000000 + step * length + 60}.000001", []
+
+    async def api(ident, method, oldest=None, cursor=None, **p):
+        calls.append(oldest)
+        got, at = [m for m in replies if m["ts"] > (oldest or "0")], int(cursor or 0)
+        return {"messages": got[at:at + 100],
+                "response_metadata": {"next_cursor": str(at + 100) if at + 100 < len(got) else ""}}
+    d = SimpleNamespace(api=api, q=lambda *a: [])
+    got = asyncio.run(server.recent_thread(d, "U012ABCDEF", "C1", "1700000000.000001", first))
+    assert [m["text"] for m in got][-len(want):] == [f"r{i}" for i in want]
+    assert len(calls) <= 1 + server.CONTEXT_PAGES
 
 
 def test_a_failed_reply_read_does_not_lose_another_threads_replies(make_env):
