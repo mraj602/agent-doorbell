@@ -53,6 +53,14 @@ def systemd_quote(arg):
     return f'"{arg}"'
 
 
+def systemd_environment(name, value):
+    """One Environment= assignment. Unquoted, a space ends it (WSL's PATH has
+    "/mnt/c/Program Files/..."); quoted, systemd still expands % and backslashes, not $."""
+    for a, b in (("\\", "\\\\"), ('"', '\\"'), ("\n", "\\n"), ("%", "%%")):
+        value = value.replace(a, b)
+    return f'Environment="{name}={value}"'
+
+
 def systemd_unit(u):
     lines = ["[Unit]", f"Description={u['desc']}", "After=network-online.target"]
     if u["after"]:
@@ -61,7 +69,7 @@ def systemd_unit(u):
     if u["cwd"]:
         lines.append(f"WorkingDirectory={u['cwd']}")
     # The agent CLI (claude, codex, ...) is usually on the login shell's PATH, not systemd's.
-    lines += [f"Environment=PATH={os.environ.get('PATH', '/usr/bin:/bin')}",
+    lines += [systemd_environment("PATH", os.environ.get("PATH", "/usr/bin:/bin")),
               "Restart=on-failure", "RestartSec=5", "", "[Install]", "WantedBy=default.target", ""]
     return "\n".join(lines)
 
