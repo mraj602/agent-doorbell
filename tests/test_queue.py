@@ -429,3 +429,24 @@ def test_sigterm_stops_the_daemon_cleanly_with_a_waiter_connected(make_env):
     assert not e.endpoint.exists()
     w.kill()
     w.communicate()
+
+
+@pytest.mark.parametrize("how", ["observed", "hook"])
+def test_an_agents_reply_leaves_a_message_it_has_not_seen_queued(env, alice, how):
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "first", user=alice)
+    [first] = env.wait_items(name, claim=True)
+    env.mock.post(dm, "also cancel the release", user=alice)   # arrives while the agent writes
+    until(lambda: len(env.items(name)) == 2, 15, "second item")
+    reply = env.mock.post(dm, "answer to the first", user=env.me, app_id="A08SF47R6P4")
+    if how == "hook":
+        env.call("ack", name=name, by="thread", channel=dm, outcome="replied", note="hook")
+    env.settle(dm)
+    assert env.mock.count("conversations.history", dm) and reply
+    [left] = env.items(name)
+    assert texts(left) == ["also cancel the release"] and left["state"] == "pending"
+    # Once it has been taken, a reply closes it as before.
+    env.items(name, claim=True)
+    env.mock.post(dm, "cancelled", user=env.me, app_id="A08SF47R6P4")
+    until(lambda: env.items(name) == [], 15, "closed")

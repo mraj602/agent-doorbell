@@ -329,7 +329,7 @@ async def op_ack(d, req):
         key = req.get("thread_ts") or "main"
         for it in d.q(scope + " AND i.channel=?", *args, ch):
             in_item = d.q1("SELECT 1 FROM item_msgs WHERE item_seq=? AND ts=?", it["seq"], key)
-            if it["thread_key"] == key or in_item:
+            if (it["thread_key"] == key or in_item) and not (req.get("by") == "thread" and d.unseen(it)):
                 seqs.add(it["seq"])
     if req.get("message_ts"):
         for it in d.q(scope + " AND i.channel=?", *args, ch):

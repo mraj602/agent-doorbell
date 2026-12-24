@@ -617,9 +617,20 @@ class Daemon:
             if it["thread_key"] != key and not (key != "main" and in_item):
                 continue
             if by_agent:
+                if self.unseen(it):
+                    continue
                 self.resolve(it["seq"], "replied", "observed: sent through an agent app")
             elif it["on_manual_reply"] == "defer" or it["state"] in ("held", "stuck"):   # waiting on the owner
                 self.resolve(it["seq"], "owner_replied", "observed: typed by owner")
+
+    def unseen(self, it):
+        """A pending item nobody has taken, queued while the agent had an older one of the same
+        conversation or thread: the agent's reply answers what it took, not this."""
+        if it["state"] != "pending" or it["attempts"]:
+            return False
+        return bool(self.q1("SELECT 1 FROM items WHERE agent_id=? AND channel=? AND thread_key=? AND seq!=? "
+                            "AND attempts>0 AND (state='claimed' OR (state='done' AND updated_at>=?))",
+                            it["agent_id"], it["channel"], it["thread_key"], it["seq"], it["created_at"]))
 
     def hold(self, seq, note=None):
         """The receiver keeps an item for the owner: no lease, so it isn't delivered again or
