@@ -408,3 +408,20 @@ def test_threads_still_in_the_history_window_cost_no_extra_reads(make_env):
     env.mock.post(ch, "answer", user=alice, thread_ts=parents[0])   # seen via the parent's latest_reply
     its = env.wait_items(name)
     assert [m["text"] for m in its[0]["messages"]] == ["answer"]
+
+
+def test_socket_edit_updates_the_queued_text(make_env, tmp_path):
+    env = socket_env(make_env, tmp_path)
+    alice = env.mock.add_user("alice")
+    dm = env.mock.add_dm(alice)
+    env.cli("socket", "enable", "--app-token-file", env.app_token, "--only-me")
+    name = env.register({"dms": "all"})
+    until(lambda: detection(env)["mode"] == "socket", 10, "socket mode")
+    env.mock.search_lag = 30
+    ts = env.mock.post(dm, "delete it", user=alice)
+    env.mock.emit(dm, ts)
+    env.wait_items(name)
+    change = env.mock.post(dm, "", subtype="message_changed", message={
+        "type": "message", "ts": ts, "user": alice, "text": "do not delete it", "edited": {"user": alice, "ts": ts}})
+    env.mock.emit(dm, change)
+    until(lambda: texts(env, name) == ["do not delete it"], 10, "the edit")

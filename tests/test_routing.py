@@ -402,6 +402,26 @@ def test_context_of_a_thread_doorbell_never_stored_costs_a_bounded_number_of_rea
     assert len(calls) <= 1 + server.CONTEXT_PAGES
 
 
+def test_an_edited_message_shows_its_new_text(env, alice):
+    ch = env.mock.add_channel(f"edit-{alice}")
+    name = env.register({"everyone_in": [ch]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (ch,)).fetchone(), 15, "first read")
+
+    def edit(ts, text):
+        with env.mock.lock:
+            m = next(m for m in env.mock.channels[ch]["messages"] if m["ts"] == ts)
+            m.update(text=text, edited={"user": alice, "ts": ts})
+    top = env.mock.post(ch, "delete it", user=alice)
+    env.wait_items(name)
+    reply = env.mock.post(ch, "today", user=alice, thread_ts=top)
+    env.wait_items(name, n=2)
+    edit(top, "do not delete it")
+    edit(reply, "tomorrow")
+    until(lambda: [texts(i) for i in env.items(name)] == [["do not delete it"], ["tomorrow"]], 15, "the edits")
+    assert len(env.items(name)) == 2   # nothing is delivered again
+
+
 def test_a_failed_reply_read_does_not_lose_another_threads_replies(make_env):
     env = make_env()
     env.add_identity()

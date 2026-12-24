@@ -460,6 +460,8 @@ class Daemon:
                             "AND parent_ts=?", (now + self.cfg["thread_watch_every"], identity, ch, m["ts"]))
             if lr > wm:
                 threads.append((m["ts"], wm, lr))
+        for m in window:
+            self.edited(identity, ch, m)
         for m in sorted(new, key=lambda m: m["ts"]):
             await self.ingest(identity, ch, m)
         # One thread at a time: its watermark moves to latest_reply only after its replies are stored, so
@@ -562,6 +564,13 @@ class Daemon:
         t = m.get("thread_ts")
         return t if t and t != m["ts"] else "main"
 
+    def edited(self, identity, ch, m):
+        """Keep the stored copy of an edited message current, so an item never shows text its author
+        took back. It is not delivered again."""
+        if m.get("edited"):
+            self.db.execute("UPDATE messages SET text=?, raw=? WHERE identity=? AND channel=? AND ts=?",
+                            (m.get("text", ""), json.dumps(m), identity, ch, m["ts"]))
+
     async def ingest(self, identity, ch, m, route_only=False):
         if m.get("subtype") in self.cfg["ignore_subtypes"]:
             return
@@ -571,6 +580,7 @@ class Daemon:
                 (identity, ch, m["ts"], m.get("thread_ts"), m.get("user"), m.get("bot_id"), m.get("app_id"),
                  m.get("subtype"), m.get("text", ""), json.dumps(m), time.time()))
             if cur.rowcount == 0:
+                self.edited(identity, ch, m)
                 return
         key = self.thread_key(m)
         if m.get("user") == identity:
@@ -902,6 +912,9 @@ class Daemon:
                 time.time() - self.last_convlist.get(ident, 0) > 30:
             await self.refresh_convlist(ident)
             self.chans[ident] = await self.poll_set(ident, self.live_agents(ident))
+        if ev.get("subtype") == "message_changed":
+            self.edited(ident, ch, ev.get("message") or {})
+            return
         m = {k: v for k, v in ev.items() if k not in ("channel", "channel_type", "event_ts")}
         mention = f"<@{ident}>" in (m.get("text") or "")
         parent = m.get("thread_ts") if m.get("thread_ts") != ts else None
