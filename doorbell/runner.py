@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -217,6 +218,9 @@ def dispatch(name, command, folder, timeout, once=False, handoff=None, handoff_o
     if ack_on_handoff and not handoff:
         raise SystemExit("error: --ack-on-handoff needs --handoff")
     folder = os.path.abspath(folder)
+    # Windows starts only .exe files by bare name; `claude` from npm is claude.cmd.
+    if os.name == "nt" and command and not os.path.dirname(command[0]):
+        command = [shutil.which(command[0]) or command[0], *command[1:]]
     env = dict(os.environ, DOORBELL_AGENT=name)
     failures = unreachable = 0
     log(f"agent {name!r}, folder {folder}, command {command}"

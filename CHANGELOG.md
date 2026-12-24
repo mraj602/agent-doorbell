@@ -6,6 +6,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, `doorbell dispatch -- claude ...` run by hand finds `claude.cmd` (an npm install).
+  It stopped with "command not found"; `service install` already resolved it.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
