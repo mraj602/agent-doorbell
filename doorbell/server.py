@@ -8,7 +8,7 @@ import os
 import time
 
 from . import sending, store
-from .slackapi import Slack, read_creds, read_token
+from .slackapi import RateLimited, Slack, SlackError, read_creds, read_token
 
 SUB_KEYS = {"dms", "group_dms", "channels", "everyone_in", "users", "usergroups",
             "mentions_of_me", "threads_im_in", "allow_bots", "self_channels"}
@@ -535,6 +535,72 @@ async def op_stuck(d, req):
     return {"items": items}
 
 
+ANSWER_PAGES = 5
+
+
+async def answer_to(d, agent, it):
+    """The owner's (or their agent app's) message in Slack that answered a stuck item, or None.
+    Same rule as the live observed reply: in the item's thread, or for a conversation item a later
+    message in the conversation or in a thread under one of the item's messages. Reads only."""
+    ident, ch, last = agent["identity"], it["channel"], it["last_ts"]
+    to_self = ch in (await d.view(agent))["self_channels"]
+
+    async def first(method, **params):
+        cursor = None
+        for _ in range(ANSWER_PAGES):
+            r = await d.api(ident, method, channel=ch, oldest=last, limit=200, cursor=cursor, **params)
+            for m in r.get("messages", []):
+                if m.get("user") == ident and m["ts"] > last and m.get("subtype") not in d.cfg["ignore_subtypes"] \
+                        and not (to_self and d.typed_by_owner(ident, ch, m)):   # an instruction, not a reply
+                    return m
+            cursor = (r.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                return None
+        return None
+
+    if it["thread_key"] != "main":
+        return await first("conversations.replies", ts=it["thread_key"])
+    found = await first("conversations.history")
+    if found:
+        return found
+    for r in d.q("SELECT ts FROM item_msgs WHERE item_seq=? ORDER BY ts DESC LIMIT 20", it["seq"]):
+        try:
+            found = await first("conversations.replies", ts=r["ts"])
+        except SlackError as e:
+            if e.error != "thread_not_found":   # the message was deleted
+                raise
+        if found:
+            return found
+    return None
+
+
+async def op_stuck_answered(d, req):
+    """Stuck items the owner has already answered in Slack. Lists them; closes nothing."""
+    answered, unchecked, limited = [], [], False
+    for it in d.q("SELECT i.*, a.name agent FROM items i JOIN agents a ON a.id=i.agent_id WHERE i.state='stuck' "
+                  "ORDER BY i.seq"):
+        if limited:
+            unchecked.append({"seq": it["seq"], "why": "Slack's rate limit; run it again later"})
+            continue
+        a = d.q1("SELECT * FROM agents WHERE id=?", it["agent_id"])
+        try:
+            m = await answer_to(d, a, it)
+        except RateLimited:
+            limited = True
+            unchecked.append({"seq": it["seq"], "why": "Slack's rate limit; run it again later"})
+            continue
+        except Exception as e:
+            unchecked.append({"seq": it["seq"], "why": str(e)})
+            continue
+        if m:
+            team = d.q1("SELECT team_url FROM identities WHERE user_id=?", a["identity"])["team_url"] or ""
+            by_app = m.get("app_id") in d.cfg["agent_app_ids"] or d.sent_by_doorbell(a["identity"], it["channel"], m)
+            answered.append({"seq": it["seq"], "agent": it["agent"], "answer": m.get("text", "")[:200],
+                             "permalink": permalink(team, it["channel"], m["ts"], m.get("thread_ts")),
+                             "outcome": "replied" if by_app else "owner_replied"})
+    return {"answered": answered, "unchecked": unchecked}
+
+
 async def op_retry(d, req):
     """Put stuck items (or, named by seq, held ones) back in the queue with their attempts reset."""
     if req.get("all"):
@@ -553,5 +619,5 @@ async def op_retry(d, req):
 
 OPS = {"identity_add": op_identity_add, "register": op_register, "deregister": op_deregister,
        "sub": op_sub, "inbox": op_inbox, "ack": op_ack, "unresolved": op_unresolved,
-       "status": op_status, "doctor": op_doctor, "log": op_log, "retry": op_retry, "stuck": op_stuck, "release": op_release, "handoff_report": op_handoff_report, "socket": op_socket,
+       "status": op_status, "doctor": op_doctor, "log": op_log, "retry": op_retry, "stuck": op_stuck, "stuck_answered": op_stuck_answered, "release": op_release, "handoff_report": op_handoff_report, "socket": op_socket,
        **sending.OPS}

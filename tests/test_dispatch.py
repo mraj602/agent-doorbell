@@ -519,3 +519,49 @@ def test_unreachable_handoff_is_retried_with_a_growing_pause(monkeypatch, tmp_pa
     with pytest.raises(Stop):
         runner.dispatch("a", [], str(tmp_path), 10, handoff="x")
     assert sleeps == [30, 60, 120, 240, 300, 300]
+
+
+def test_close_answered_lists_stuck_items_you_already_answered(make_env):
+    import sqlite3
+    from conftest import until
+    env = make_env(config={"lease": 0.3, "max_attempts": 1})
+    env.add_identity()
+    general = env.mock.add_channel("general")
+    name = env.register({"dms": "all", "channels": [general], "mentions_of_me": True})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (general,)).fetchone(), 15, "first read")
+    dms = []
+    for who in ("answered", "waiting"):
+        user = env.mock.add_user(who)
+        dms.append(env.mock.add_dm(user))
+        env.mock.post(dms[-1], f"{who}?", user=user)
+    asked = env.mock.post(general, f"<@{env.me}> can you look?", user=env.mock.add_user("lead"))
+
+    def all_stuck():
+        env.items(name, claim=True)
+        return len(env.call("status")["stuck"]) == 3
+    until(all_stuck, 20, "items stuck")
+    by_channel = {i["channel"]: i["seq"] for i in env.call("status")["stuck"]}
+    # Replies that were read without closing anything, as an older version left them.
+    env.stop_daemon()
+    replies = {dms[0]: env.mock.post(dms[0], "done", user=env.me),
+               general: env.mock.post(general, "looked", user=env.me, thread_ts=asked)}
+    db = sqlite3.connect(env.home / "doorbell.db")
+    for ch, ts in replies.items():
+        db.execute("UPDATE conv SET cursor=? WHERE channel=?", (ts, ch))
+    db.execute("DELETE FROM thread_watch")
+    db.commit()
+    db.close()
+    env.start()
+    env.call("inbox", name=name)
+    posts = env.mock.count("chat.postMessage")
+    r = env.cli("stuck", "--close-answered")   # no terminal and no --yes: only lists
+    found = json.loads(r.stdout)
+    assert sorted((i["seq"], i["answer"]) for i in found["answered"]) == \
+        sorted([(by_channel[dms[0]], "done"), (by_channel[general], "looked")])
+    assert found["unchecked"] == [] and "Nothing closed" in r.stderr
+    assert len(env.call("status")["stuck"]) == 3
+    r = env.cli("stuck", "--close-answered", "--yes")
+    assert '"closed"' in r.stdout
+    assert [i["seq"] for i in env.call("status")["stuck"]] == [by_channel[dms[1]]]
+    assert env.mock.count("chat.postMessage") == posts

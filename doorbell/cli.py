@@ -32,7 +32,8 @@ def call(op, **req):
     except OSError:
         raise DaemonDown("doorbelld is not running (nothing listening at the address in "
                          f"{config.ENDPOINT}). Start it with `doorbell service install` or `doorbell daemon`.")
-    s.settimeout(None if op == "wait" else 120)
+    # stuck_answered reads Slack for each item, within the daemon's rate budget: as long as it takes
+    s.settimeout(None if op in ("wait", "stuck_answered") else 120)
     s.sendall((json.dumps({"op": op, "auth": key, **req}) + "\n").encode())
     buf = b""
     while not buf.endswith(b"\n"):
@@ -241,7 +242,11 @@ def build_parser():
     sp.add_parser("doctor", help="check the token, scopes and agent app IDs")
     sp.add_parser("log", help="audit trail").add_argument("--since", type=float, default=86400,
                                                          help="seconds back (default 1 day)")
-    sp.add_parser("stuck", help="list the items no agent resolved (close one with `ack`, or `requeue` it)")
+    st = sp.add_parser("stuck", help="list the items no agent resolved (close one with `ack`, or `requeue` it)")
+    st.add_argument("--close-answered", action="store_true",
+                    help="check Slack (reads only) for stuck items you already answered, list them, and "
+                         "close them after you confirm")
+    st.add_argument("--yes", action="store_true", help="with --close-answered: close without asking")
     rt = sp.add_parser("requeue", aliases=["retry"], help="re-queue stuck (or held) items")
     rt.add_argument("seqs", nargs="*", type=int)
     rt.add_argument("--all", action="store_true", help="every stuck item")
@@ -378,6 +383,8 @@ def run(args):
     if c == "log":
         return out(call("log", since=args.since))
     if c == "stuck":
+        if args.close_answered:
+            return close_answered(args.yes)
         return out(call("stuck"))
     if c in ("retry", "requeue"):
         if bool(args.seqs) == args.all:
@@ -390,6 +397,27 @@ def run(args):
     if c == "request-send":
         return out(call("request_send", name=agent_name(args), why=args.why))
     return run_owner(args)
+
+
+def close_answered(yes):
+    res = call("stuck_answered")
+    out(res)
+    items = res["answered"]
+    if not items:
+        return
+    if not yes:
+        if not sys.stdin.isatty():
+            print("Nothing closed. Run with --yes to close the answered ones.", file=sys.stderr)
+            return
+        if input(f"Close these {len(items)} item(s)? [y/N] ").strip().lower()[:1] != "y":
+            print("Nothing closed.")
+            return
+    closed = []
+    for outcome in ("replied", "owner_replied"):
+        seqs = [i["seq"] for i in items if i["outcome"] == outcome]
+        if seqs:
+            closed += call("ack", seqs=seqs, outcome=outcome, note="answered in Slack (stuck --close-answered)")["acked"]
+    out({"closed": sorted(closed)})
 
 
 def register_cmd(args):
