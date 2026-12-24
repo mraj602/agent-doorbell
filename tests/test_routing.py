@@ -358,6 +358,22 @@ def test_a_long_thread_burst_and_a_long_channel_backlog_lose_nothing(make_env):
     until(lambda: env.db().execute("SELECT count(*) n FROM deliveries").fetchone()["n"] == 51, 45, "every message")
 
 
+def test_context_of_a_long_thread_is_its_latest_messages(env, alice):
+    ch = env.mock.add_channel(f"ctx-{alice}")
+    name = env.register({"everyone_in": [ch]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (ch,)).fetchone(), 15, "first read")
+    parent = env.mock.post(ch, "parent", user=alice)
+    for i in range(60):
+        env.mock.post(ch, f"r{i}", user=alice, thread_ts=parent)
+    until(lambda: sum(len(i["messages"]) for i in env.items(name)) == 61, 45, "the thread")
+    env.call("ack", name=name, seqs=[i["seq"] for i in env.items(name)])
+    env.mock.post(ch, "newest", user=alice, thread_ts=parent)
+    [item] = env.wait_items(name)
+    assert texts(item) == ["newest"]
+    assert [m["text"] for m in item["context"]] == [f"r{i}" for i in range(48, 60)]
+
+
 def test_a_failed_reply_read_does_not_lose_another_threads_replies(make_env):
     env = make_env()
     env.add_identity()
