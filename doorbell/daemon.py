@@ -45,6 +45,10 @@ class Daemon:
         # Single-token mode: the watch token is sealed, so after a restart watching waits for `unlock`.
         if self.db.execute("UPDATE identities SET status='locked' WHERE mode='sealed' AND status='ok'").rowcount:
             self.notify_desktop("Doorbell restarted and is locked; watching resumes when you run: doorbell unlock")
+        # A draft left "sending" was cut off mid-post (the daemon was killed): show it to the owner again.
+        self.db.execute("UPDATE drafts SET state='failed', error=? WHERE state='sending'",
+                        ("Doorbell stopped while posting it (check Slack before approving again: it may "
+                         "have been posted)",))
         self.sending_to = set()        # (identity, channel) while a post is in flight
         self.stopping = False          # SIGTERM came: no new posts
         self.send_lock = asyncio.Lock()      # one send at a time: checks and the post are atomic

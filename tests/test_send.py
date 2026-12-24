@@ -440,3 +440,17 @@ def test_review_output_escapes_control_characters(capsys):
                 "replying_to": [{"user": "U1", "text": "hi\x1b]8;;x\x07"}], "error": None})
     o = capsys.readouterr().out
     assert "\x1b" not in o and "\r" not in o and "\\x1b" in o and "notifies everyone" in o
+
+
+def test_a_draft_cut_off_while_sending_is_shown_again(make_env):
+    import sqlite3
+    env = make_env()
+    env.stop_daemon()
+    db = sqlite3.connect(env.home / "doorbell.db")
+    db.execute("INSERT INTO drafts(agent, identity, channel, text, state) "
+               "VALUES('a', 'U012ABCDEF', 'D1', 'hi', 'sending')")
+    db.commit()
+    db.close()
+    env.start()
+    [draft] = env.call("drafts")["drafts"]
+    assert draft["state"] == "failed" and "may have been posted" in draft["error"]
