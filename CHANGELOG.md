@@ -6,6 +6,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `doorbell service install --dispatch` on macOS works for an agent name (or home folder) with
+  `&` or `<` in it: the launchd plist was not valid XML.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

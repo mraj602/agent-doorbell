@@ -69,11 +69,11 @@ def systemd_unit(u):
 def launchd_plist(label, u):
     args = "".join(f"<string>{escape(a)}</string>" for a in u["argv"])
     cwd = f"<key>WorkingDirectory</key><string>{escape(u['cwd'])}</string>" if u["cwd"] else ""
-    log = Path.home() / f"Library/Logs/{label}.log"
+    log = escape(str(Path.home() / f"Library/Logs/{label}.log"))
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>{label}</string>
+<key>Label</key><string>{escape(label)}</string>
 <key>ProgramArguments</key><array>{args}</array>{cwd}
 <key>EnvironmentVariables</key><dict><key>PATH</key><string>{escape(os.environ.get('PATH', ''))}</string></dict>
 <key>LimitLoadToSessionType</key><array><string>Aqua</string><string>Background</string></array>
