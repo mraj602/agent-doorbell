@@ -357,7 +357,7 @@ async def _op_sender_remove(d, req):
                          "with a read-only app, or revoke all your tokens for this app and run `doorbell login`")
     d.db.execute("DELETE FROM sender WHERE identity=?", (ident,))
     d.db.execute("DELETE FROM grants WHERE identity=?", (ident,))
-    d.unlocked.pop(ident, None)
+    set_locked(d, ident)   # also the copy kept for renewal, refresh token included
     store.audit(d.db, "sender_remove", identity=ident)
     return {"removed": ident}
 
