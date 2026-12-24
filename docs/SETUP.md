@@ -570,6 +570,7 @@ watcher recognises those replies as the agent's, not yours.
 | `doorbell inbox` | What's queued for the agent in this folder |
 | `doorbell sub add users @someone --why "..."` | Listen to someone else too (the agent can do this as well; you get a notification) |
 | `doorbell stuck` | List the items no agent resolved, with a link to each |
+| `doorbell stuck --close-answered` | Check Slack (reads only) for the ones you already answered, list them, close them after you confirm (`--yes`: without asking) |
 | `doorbell requeue <seq>` (or `--all`; `retry` is the same) | Re-queue stuck items (a held item too, by number) |
 | `doorbell ack <seq> --name <agent>` | Close a stuck or held item. Your own reply in Slack also closes it. |
 | `doorbell deregister` | Stop listening. With no agents left, the daemon makes zero API calls. |

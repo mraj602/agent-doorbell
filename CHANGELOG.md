@@ -6,6 +6,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `doorbell stuck --close-answered` finds stuck items you already answered in Slack (reads only),
+  lists them with your answer, and closes them after you confirm (`--yes` to skip the question).
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
