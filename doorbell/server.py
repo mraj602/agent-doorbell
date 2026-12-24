@@ -17,11 +17,6 @@ REQUIRED_SCOPES = {"channels:history", "channels:read", "groups:history", "group
 LIST_KEYS = {"channels", "everyone_in", "users", "usergroups", "allow_bots", "self_channels"}
 
 
-# The longest request line read (asyncio's default is 64 KiB). A message of sending.MAX_TEXT
-# characters can take 12 bytes each once JSON-escaped.
-MAX_REQUEST = 1024 * 1024
-
-
 async def handle(d, reader, writer):
     try:
         line = await reader.readline()

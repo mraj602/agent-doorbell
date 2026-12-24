@@ -13,3 +13,10 @@ def test_longest_draft_in_a_non_latin_script(env, alice, text):
     res = env.cli("draft", seq, "--name", name, "--text-file", "-", stdin=text)
     assert '"draft"' in res.stdout
     assert env.call("drafts")["drafts"][-1]["text"] == text
+
+
+@pytest.mark.parametrize("n,says", [(12001, "longer than 12000"), (100000, "too long")])
+def test_a_longer_message_gets_a_clear_error(env, n, says):
+    name = env.register({"dms": "none"})
+    r = env.cli("draft", 1, "--name", name, "--text-file", "-", stdin="😀" * n, check=False)
+    assert r.returncode == 1 and r.stderr.startswith("error: ") and says in r.stderr

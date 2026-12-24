@@ -33,7 +33,11 @@ def call(op, **req):
         raise DaemonDown("doorbelld is not running (nothing listening at the address in "
                          f"{config.ENDPOINT}). Start it with `doorbell service install` or `doorbell daemon`.")
     s.settimeout(None if op == "wait" else 120)
-    s.sendall((json.dumps({"op": op, "auth": key, **req}) + "\n").encode())
+    line = (json.dumps({"op": op, "auth": key, **req}) + "\n").encode()
+    if len(line) > config.MAX_REQUEST:
+        s.close()
+        raise SystemExit("error: the request is too long (a message can have 12,000 characters)")
+    s.sendall(line)
     buf = b""
     while not buf.endswith(b"\n"):
         chunk = s.recv(65536)

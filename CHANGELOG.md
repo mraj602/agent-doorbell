@@ -6,6 +6,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A long draft or reply in a non-Latin script or with many emoji (from about 5,500 characters)
+  was refused with `Separator is found, but chunk is longer than limit`. Any message up to the
+  12,000-character limit is now accepted.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
