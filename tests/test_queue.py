@@ -429,3 +429,23 @@ def test_sigterm_stops_the_daemon_cleanly_with_a_waiter_connected(make_env):
     assert not e.endpoint.exists()
     w.kill()
     w.communicate()
+
+
+def test_an_inactive_agent_with_held_items_is_kept(make_env):
+    env = make_env(config={"purge_after": 1})
+    env.add_identity()
+    alice = env.mock.add_user("alice")
+    dm = env.mock.add_dm(alice)
+    keeper = env.register({"dms": "all"}, name="keeper", idle_ttl=1)
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (dm,)).fetchone(), 15, "first read")
+    env.mock.post(dm, "for the owner", user=alice)
+    [item] = env.wait_items(keeper)
+    env.call("ack", name=keeper, seqs=[item["seq"]], outcome="held")
+    env.register({"dms": "none"}, name="empty", idle_ttl=1)
+    until(lambda: env.agent("empty") is None, 20, "the agent without such items is purged")
+    until(lambda: "kept because item(s)" in (env.home / "daemon.log").read_text(), 20, "owner told")
+    time.sleep(1)   # several more lifecycle ticks
+    assert env.agent(keeper)["items"] == {"held": 1}
+    assert (env.home / "daemon.log").read_text().count("kept because item(s)") == 1
+    env.call("deregister", name=keeper)

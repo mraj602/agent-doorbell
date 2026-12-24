@@ -105,6 +105,9 @@ Agent Doorbell splits the job: a deterministic watcher that costs nothing to run
               PURGED     queue deleted; audit rows kept
 ```
 
+An agent with `held` or `stuck` items is not purged by age: those wait for the owner, who is told
+once. It is purged after they are closed, or by `doorbell deregister`.
+
 - **Registration is the agent's job.** The agent runs `doorbell register` (with its folder's
   `sub.yaml`) on its first run; `doorbell dispatch` does it for an agent that hasn't yet. You
   don't register agents by hand, and there is no password: registering only lets an agent
