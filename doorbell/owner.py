@@ -6,6 +6,7 @@ ask at all when they don't run in a terminal or when they run inside a known age
 an agent that tries them gets a clear "this is for your owner" instead of a hanging prompt.
 """
 import getpass
+import locale
 import os
 import re
 import shlex
@@ -57,17 +58,27 @@ def ask_password(what, prompt="Sending password: ", confirm=False):
     return pw
 
 
+def saved_text(path):
+    """What the editor saved: UTF-8 (with or without a byte order mark), else the system code page,
+    which older Windows editors use."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return f.read()
+    except UnicodeDecodeError:
+        with open(path, encoding=locale.getpreferredencoding(False)) as f:
+            return f.read()
+
+
 def edit_text(text):
     """Edit a draft in $VISUAL/$EDITOR, or inline when neither is set."""
     editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
     if editor:
         fd, path = tempfile.mkstemp(suffix=".md", text=True)
         try:
-            with os.fdopen(fd, "w") as f:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text)
             subprocess.run([*shlex.split(editor, posix=os.name != "nt"), path], check=False)
-            with open(path) as f:
-                return f.read().strip()
+            return saved_text(path).strip()
         finally:
             os.unlink(path)
     print("Type the new text. End with a line containing only a dot (.)")
