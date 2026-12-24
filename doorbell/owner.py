@@ -89,6 +89,17 @@ def safe(s):
     return CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", s or "")
 
 
+def confirm_failed(call, draft_id):
+    """`doorbell approve <id>` of a draft whose last post failed or was cut off: it may be in Slack
+    already, so show it with the reason and ask before posting it again (`review` shows it anyway)."""
+    require_owner("approve")
+    for dr in call("drafts")["drafts"]:
+        if dr["id"] == draft_id and dr["state"] == "failed":
+            show(dr)
+            if input("Post it now? [y/N] ").strip().lower()[:1] != "y":
+                raise SystemExit("Nothing posted.")
+
+
 def show(dr):
     print(f"\n#{dr['id']} from agent {safe(dr['agent'])}, {safe(dr['to'])}")
     for m in dr["replying_to"]:

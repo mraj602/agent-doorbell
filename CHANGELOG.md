@@ -6,6 +6,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A draft whose post was cut off by the daemon being killed is listed again as failed, instead of
+  staying `sending` for good, out of reach of `drafts`, `approve` and `reject`. `doorbell approve <id>`
+  of a failed draft now shows why it failed and asks first, since it may have been posted already.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

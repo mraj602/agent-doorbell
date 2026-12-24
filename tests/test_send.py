@@ -454,3 +454,25 @@ def test_a_draft_cut_off_while_sending_is_shown_again(make_env):
     env.start()
     [draft] = env.call("drafts")["drafts"]
     assert draft["state"] == "failed" and "may have been posted" in draft["error"]
+
+
+def test_approving_a_draft_that_may_have_been_posted_asks_first(monkeypatch, capsys):
+    from doorbell import cli, owner
+    posted = []
+
+    def call(op, **req):
+        if op == "approve":
+            posted.append(req["id"])
+        return {"drafts": [{"id": i, "agent": "a", "state": st, "to": "to Al", "text": "hi", "replying_to": [],
+                            "error": e} for i, st, e in ((1, "failed", "it may have been posted"), (2, "pending", None))]}
+    monkeypatch.setattr(cli, "call", call)
+    monkeypatch.setattr(owner, "require_owner", lambda what: None)
+    monkeypatch.setattr(owner.getpass, "getpass", lambda prompt: PW)
+    monkeypatch.setattr("builtins.input", lambda prompt: "")
+    with pytest.raises(SystemExit, match="Nothing posted"):
+        cli.run(cli.parse_args(["approve", "1"]))
+    assert "may have been posted" in capsys.readouterr().out and posted == []
+    cli.run(cli.parse_args(["approve", "2"]))   # never tried: no question
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    cli.run(cli.parse_args(["approve", "1"]))
+    assert posted == [2, 1]
