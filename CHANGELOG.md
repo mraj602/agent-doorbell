@@ -6,6 +6,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- An agent that stayed inactive for `purge_after` (7 days) is no longer purged while it has `held`
+  or `stuck` items. The owner is told once; the agent is purged after they are closed. Its send
+  grant still ends after `purge_after`.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

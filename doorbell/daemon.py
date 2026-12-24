@@ -735,6 +735,9 @@ class Daemon:
         if self.q1("SELECT 1 FROM audit WHERE kind='purge_deferred' AND agent=? AND ts>=?",
                    a["name"], a["inactive_since"]):
             return
+        # Kept for the owner's sake only: its permission to send ends now, as it did with the purge.
+        self.db.execute("DELETE FROM grants WHERE agent=?", (a["name"],))
+        self.db.execute("DELETE FROM send_requests WHERE agent=?", (a["name"],))
         store.audit(self.db, "purge_deferred", a["name"], seqs=seqs)
         msg = (f"{a['name']}: inactive, but kept because item(s) {', '.join(map(str, seqs))} are held or stuck. "
                f"Close them (doorbell ack <seq> --name {a['name']}) or drop the agent "

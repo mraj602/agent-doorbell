@@ -449,3 +449,20 @@ def test_an_inactive_agent_with_held_items_is_kept(make_env):
     assert env.agent(keeper)["items"] == {"held": 1}
     assert (env.home / "daemon.log").read_text().count("kept because item(s)") == 1
     env.call("deregister", name=keeper)
+
+
+def test_an_agent_kept_past_purge_after_loses_its_send_grant(monkeypatch, tmp_path):
+    from doorbell import config
+    from doorbell.daemon import Daemon
+    for k, f in (("HOME", ""), ("DB", "doorbell.db"), ("CONFIG_FILE", "config.yaml")):
+        monkeypatch.setattr(config, k, tmp_path / f)
+    (tmp_path / "config.yaml").write_text("notify: false\n")
+    d = Daemon()
+    long_ago = time.time() - 8 * 86400
+    d.db.execute("INSERT INTO agents(id, name, identity, status, inactive_since) "
+                 "VALUES(1, 'a', 'U012ABCDEF', 'inactive', ?)", (long_ago,))
+    d.db.execute("INSERT INTO items(agent_id, channel, thread_key, state) VALUES(1, 'D1', 'main', 'held')")
+    d.db.execute("INSERT INTO grants VALUES('U012ABCDEF', 'a', 'mac', ?)", (long_ago,))
+    d.lifecycle()
+    assert d.q1("SELECT 1 FROM agents") and d.q1("SELECT 1 FROM items")
+    assert not d.q1("SELECT 1 FROM grants")
