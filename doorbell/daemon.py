@@ -433,18 +433,7 @@ class Daemon:
         # Threads whose parent is in this window are seen through the parent's latest_reply;
         # poll_watched_threads leaves them alone. "0": the whole conversation fits.
         self.window_oldest[(identity, ch)] = window[-1]["ts"] if window and d.get("has_more") else "0"
-        if c["cursor"] is None:
-            # First time this conversation is polled: start from "now", remember thread watermarks.
-            for m in window:
-                if m.get("latest_reply"):
-                    mine = int(m.get("user") == identity or identity in (m.get("reply_users") or []))
-                    self.upsert_watch(identity, ch, m["ts"], m["latest_reply"], mine)
-            latest = window[0]["ts"] if window else store.ts_now()
-            act = float(window[0]["ts"]) if window else 0
-            self.db.execute("UPDATE conv SET cursor=?, last_activity=?, next_poll=? WHERE identity=? AND channel=?",
-                            (latest, act, now + self.cadence(c["hot_until"], identity), identity, ch))
-            return
-        cursor = c["cursor"]
+        cursor = c["cursor"]   # never NULL here: poll_once sets it when the conversation joins the poll set
         new = [m for m in window if m["ts"] > cursor]
         if window and len(new) == len(window) and d.get("has_more"):
             new = await self.all_pages(identity, "conversations.history", channel=ch, oldest=cursor, limit=200)
@@ -874,16 +863,18 @@ class Daemon:
                 self.switch_mode(ident, mode, why, chans)
             self.modes[ident] = (mode, why)
             max_catchup = max(a["max_catchup"] for a in agents)
+            since = min(a["floor_ts"] or "0" for a in agents)
             for ch in chans:
                 if (ident, ch) not in self.polling:
                     floor = f"{time.time() - max_catchup:.6f}"
                     self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? "
                                     "AND cursor IS NOT NULL AND cursor < ?", (floor, ident, ch, floor))
-                    if mode == "history":
+                    # Not listed yet when the agent registered: read it from then, not from its first
+                    # read. That can come minutes later (many conversations, a rate limit, a restart).
+                    self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? AND cursor IS NULL",
+                                    (max(since, floor), ident, ch))
+                    if mode == "history":   # otherwise a sweep or an event says when to read it
                         self.db.execute("UPDATE conv SET next_poll=0 WHERE identity=? AND channel=?", (ident, ch))
-                    else:   # a sweep or an event says when to read it; start reading from now
-                        self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? AND cursor IS NULL",
-                                        (store.ts_now(), ident, ch))
                 now_set.add((ident, ch))
             self.polling = {p for p in self.polling if p[0] != ident} | {(ident, ch) for ch in chans}
             if mode != "history" and time.time() >= self.next_sweep.get(ident, 0):
@@ -933,9 +924,11 @@ class Daemon:
                     start = time.time() - max(self.cfg["cadence_warm"], self.budget_interval.get(ident, 0))
                 else:
                     start = time.time()
-                    if self.q1("SELECT 1 FROM conv WHERE identity=? AND cursor IS NOT NULL", ident):
-                        # Read before (by an older version, or history mode before a restart) but
-                        # never swept: read each conversation from its cursor once.
+                    since = min((a["floor_ts"] or "0" for a in self.live_agents(ident)), default="0")
+                    if float(since) < start - self.cfg["sweep_overlap"]:
+                        # Watched for longer than the first sweep looks back (by an older version, in
+                        # history mode, or not at all since registering): read each conversation from
+                        # its cursor once.
                         detect.read_all_from_cursors(self, ident, "first sweep after earlier history polling")
                 self.db.execute("UPDATE detect_state SET sweep_wm=? WHERE identity=?", (start, ident))
             self.db.execute("UPDATE conv SET next_poll=? WHERE identity=? AND hot_until<=?",

@@ -4,9 +4,11 @@ import time
 
 import pytest
 
-from doorbell import config
+from conftest import clock_past
+from doorbell import config, server
 from doorbell.daemon import Daemon
 from doorbell.slackapi import RateLimited, SlackError
+from mock_slack import REQUIRED_SCOPES, MockSlack
 
 
 @pytest.fixture
@@ -98,3 +100,100 @@ def test_threads_of_a_backlog_past_the_first_page_are_read(daemon, monkeypatch):
     daemon.db.execute("UPDATE conv SET cursor='1600000000.000001'")
     asyncio.run(daemon.poll_conv("U012ABCDEF", "D1"))
     assert daemon.q1("SELECT 1 FROM messages WHERE text='reply'")
+
+
+@pytest.fixture
+def slack(monkeypatch, tmp_path):
+    """A daemon whose reads are made by the test, one `poll_once` at a time, against the mock."""
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "DB", tmp_path / "doorbell.db")
+    monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "config.yaml")
+    d, mock = Daemon(), MockSlack().start()
+    d.cfg.update(slack_api_base=mock.url, notify=False, rate_per_min=60000, pool_history=1e6, cadence_hot=0,
+                 cadence_warm=0, thread_watch_every=0)
+    (tmp_path / "token").write_text("xoxp-1111-2222-mocktoken\n")
+    (tmp_path / "token").chmod(0o600)
+    asyncio.run(server.op_identity_add(d, {"token_file": str(tmp_path / "token")}))
+    yield d, mock
+    mock.stop()
+
+
+def queued(d):
+    return [r["text"] for r in d.q("SELECT m.text FROM deliveries JOIN messages m USING(channel, ts) ORDER BY ts")]
+
+
+def register(d, name="a", **sub):
+    res = asyncio.run(server.op_register(d, {"name": name, "sub": {"dms": "none", **sub}}))
+    clock_past(res["agent"]["floor_ts"])
+
+
+@pytest.mark.parametrize("scopes", [REQUIRED_SCOPES, REQUIRED_SCOPES + ["search:read"]])
+@pytest.mark.parametrize("sub", ["channel", "dms"])
+def test_messages_between_registering_and_the_first_read_are_delivered(slack, sub, scopes):
+    d, mock = slack
+    mock.scopes, d.cfg["detect"] = scopes, "auto" if scopes == REQUIRED_SCOPES else "search"
+    u = mock.add_user("u")
+    ch = mock.add_channel("c") if sub == "channel" else mock.add_dm(u)
+    clock_past(mock.post(ch, "before the agent", user=u))
+    register(d, **({"everyone_in": [ch]} if sub == "channel" else {"dms": "all"}))
+    mock.post(ch, "one", user=u)
+    mock.post(ch, "two", user=u)
+    asyncio.run(d.poll_once())
+    assert queued(d) == ["one", "two"]
+
+
+@pytest.mark.parametrize("sub", ["channel", "dms"])
+def test_a_stop_before_the_first_read_loses_nothing_in_search_mode(slack, sub):
+    d, mock = slack
+    mock.scopes = REQUIRED_SCOPES + ["search:read"]
+    d.cfg.update(detect="search", sweep_overlap=0.05)
+    u = mock.add_user("u")
+    ch = mock.add_channel("c") if sub == "channel" else mock.add_dm(u)
+    register(d, **({"everyone_in": [ch]} if sub == "channel" else {"dms": "all"}))
+    mock.post(ch, "early", user=u)
+    time.sleep(0.2)   # not running for longer than a sweep looks back
+    asyncio.run(d.poll_once())
+    assert queued(d) == ["early"]
+
+
+def test_a_message_sent_while_the_first_read_is_under_way_is_delivered(slack, monkeypatch):
+    d, mock = slack
+    u, ch, api = mock.add_user("u"), mock.add_channel("c"), d.api
+    register(d, everyone_in=[ch])
+
+    async def slow(identity, method, **p):
+        r = await api(identity, method, **p)
+        if method == "conversations.history" and not mock.channels[ch]["messages"]:
+            clock_past(mock.post(ch, "meanwhile", user=u))
+        return r
+    monkeypatch.setattr(d, "api", slow)
+    for _ in range(2):
+        asyncio.run(d.poll_once())
+    assert queued(d) == ["meanwhile"]
+
+
+@pytest.mark.parametrize("how", ["sub", "register"])
+def test_a_channel_followed_later_is_read_from_then(slack, how):
+    d, mock = slack
+    u, first, later = mock.add_user("u"), mock.add_channel("c1"), mock.add_channel("c2")
+    register(d, everyone_in=[first])
+    asyncio.run(d.poll_once())
+    clock_past(mock.post(later, f"<@{mock.me}> before", user=u))
+    if how == "sub":
+        asyncio.run(server.op_sub(d, {"name": "a", "action": "add", "key": "everyone_in", "values": [later]}))
+        clock_past(time.time())
+    else:   # another agent; the first one must not get the old mention
+        register(d, "b", everyone_in=[later])
+    mock.post(later, "after", user=u)
+    asyncio.run(d.poll_once())
+    assert queued(d) == ["after"]
+
+
+def test_an_agent_registered_while_locked_misses_nothing_when_another_one_follows(slack):
+    d, mock = slack
+    u, ch = mock.add_user("u"), mock.add_channel("c")
+    register(d, "a", everyone_in=[ch])
+    clock_past(mock.post(ch, "for a", user=u))   # nothing is read yet
+    register(d, "b", everyone_in=[ch])
+    asyncio.run(d.poll_once())
+    assert queued(d) == ["for a"]

@@ -131,6 +131,7 @@ async def op_register(d, req):
         raise ValueError("on_manual_reply must be defer | ignore")
     if fields["resume_policy"] not in ("checkpoint", "now"):
         raise ValueError("resume must be checkpoint | now")
+    follows = await d.poll_set(ident, [fields])
     a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])   # again: validation awaited
     if a:
         sets = ", ".join(f"{k}=?" for k in fields)
@@ -151,6 +152,10 @@ async def op_register(d, req):
         d.notify_desktop(f"new agent {req['name']} registered, with subscription {fields['sub_json']}")
         a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
         created = True
+    # A conversation nobody followed before is read from here, however long its first read takes to come.
+    for ch in follows:
+        d.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? AND cursor IS NULL",
+                     (f"{now:.6f}", ident, ch))
     return {"created": created, "agent": agent_dict(d, a)}
 
 
@@ -192,7 +197,7 @@ async def op_sub(d, req):
     after = await d.poll_set(a["identity"], d.live_agents(a["identity"]))
     for ch in after - before:
         if (a["identity"], ch) not in d.polling:
-            d.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? AND cursor IS NOT NULL",
+            d.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=?",
                          (store.ts_now(), a["identity"], ch))
     store.audit(d.db, "sub_change", a["name"], key=key, action=action, values=values, why=req.get("why"))
     d.notify_desktop(f"{a['name']}: {action} {key} {values} — {req.get('why') or 'no reason given'}")

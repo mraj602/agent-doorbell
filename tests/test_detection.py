@@ -17,7 +17,7 @@ def detection(env):
 
 
 def primed(env, ch):
-    """The conversation has been read once (its first read starts from "now")."""
+    """The conversation is watched: it has a place to be read from."""
     until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL", (ch,)).fetchone(),
           15, "first read")
 

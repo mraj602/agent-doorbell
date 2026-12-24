@@ -186,8 +186,8 @@ def shared():
     e = Env()
     e.start()
     e.add_identity()
-    # The first conversation list after start-up reads every conversation from "now" on its first
-    # poll. Prime it with a throwaway agent so later tests' conversations count as new ones.
+    # Have the first conversation list behind us (a throwaway agent), so later tests' conversations
+    # count as new ones.
     e.general = e.mock.add_channel("general")
     prime = e.register({"dms": "none", "channels": [e.general]}, name="prime")
     until(lambda: e.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
