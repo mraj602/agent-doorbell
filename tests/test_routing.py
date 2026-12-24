@@ -336,3 +336,23 @@ def test_a_deleted_thread_is_unwatched_and_others_are_still_read(make_env):
           15, "unwatched")
     env.mock.post(ch, "a late reply", user=u, thread_ts=second)
     until(lambda: any(m["text"] == "a late reply" for i in env.items(name) for m in i["messages"]), 15, "reply")
+
+
+def test_a_long_thread_burst_and_a_long_channel_backlog_lose_nothing(make_env):
+    env = make_env()
+    env.add_identity()
+    thread_ch, busy = env.mock.add_channel("long-thread"), env.mock.add_channel("busy")
+    name = env.register({"everyone_in": [thread_ch, busy]})
+    for ch in (thread_ch, busy):
+        until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                       (ch,)).fetchone(), 15, "first read")
+    u = env.mock.add_user("talker")
+    parent = env.mock.post(thread_ch, "parent", user=u)
+    env.wait_items(name)
+    env.mock.max_page = 3   # Slack returns short pages: more than 5 of them, and several of replies
+    with env.mock.lock:     # all of it arrives between two reads
+        for i in range(20):
+            env.mock.post(thread_ch, f"reply {i}", user=u, thread_ts=parent)
+        for i in range(30):
+            env.mock.post(busy, f"message {i}", user=u)
+    until(lambda: env.db().execute("SELECT count(*) n FROM deliveries").fetchone()["n"] == 51, 45, "every message")
