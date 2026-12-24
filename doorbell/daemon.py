@@ -11,6 +11,7 @@ Agent lifecycle: active (a `doorbell wait` is connected) -> detached (no waiter,
 No live agents => DORMANT: zero Slack API calls.
 """
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -571,40 +572,70 @@ class Daemon:
             self.db.execute("UPDATE messages SET text=?, raw=? WHERE identity=? AND channel=? AND ts=?",
                             (m.get("text", ""), json.dumps(m), identity, ch, m["ts"]))
 
-    async def ingest(self, identity, ch, m, route_only=False):
+    @contextlib.contextmanager
+    def atomic(self):
+        """All or nothing, also when the daemon is killed. No await inside."""
+        self.db.execute("SAVEPOINT atomic")
+        try:
+            yield
+        except BaseException:
+            self.db.execute("ROLLBACK TO atomic")
+            self.db.execute("RELEASE atomic")
+            raise
+        self.db.execute("RELEASE atomic")
+
+    async def views(self, identity):
+        """Each live agent's resolved subscription, including agents that came back while the
+        others were being resolved."""
+        out = {}
+        while True:
+            todo = [a for a in self.live_agents(identity) if a["id"] not in out]
+            if not todo:
+                return out
+            for a in todo:
+                out[a["id"]] = await self.view(a)
+
+    async def ingest(self, identity, ch, m):
         if m.get("subtype") in self.cfg["ignore_subtypes"]:
             return
-        if not route_only:
-            cur = self.db.execute(
-                "INSERT OR IGNORE INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (identity, ch, m["ts"], m.get("thread_ts"), m.get("user"), m.get("bot_id"), m.get("app_id"),
-                 m.get("subtype"), m.get("text", ""), json.dumps(m), time.time()))
-            if cur.rowcount == 0:
-                self.edited(identity, ch, m)
-                return
+        if self.q1("SELECT 1 FROM messages WHERE identity=? AND channel=? AND ts=?", identity, ch, m["ts"]):
+            self.edited(identity, ch, m)
+            return
+        # Resolving subscriptions can call Slack, and fail or be cut off: do it first. Then the
+        # message is stored and routed in one step, so a stored message is always a routed one.
+        mine = m.get("user") == identity
+        views = await self.views(identity) if not mine or self.typed_by_owner(identity, ch, m) else {}
+        with self.atomic():
+            self.store_and_route(identity, ch, m, views)
+
+    def store_and_route(self, identity, ch, m, views):
+        cur = self.db.execute(
+            "INSERT OR IGNORE INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (identity, ch, m["ts"], m.get("thread_ts"), m.get("user"), m.get("bot_id"), m.get("app_id"),
+             m.get("subtype"), m.get("text", ""), json.dumps(m), time.time()))
+        if cur.rowcount == 0:   # stored while the subscriptions were resolved
+            return
         key = self.thread_key(m)
+        agents = [a for a in self.live_agents(identity) if a["id"] in views]
         if m.get("user") == identity:
-            if route_only:
-                return
             self.upsert_watch(identity, ch, m.get("thread_ts") or m["ts"], None, mine=1)
             # In an agent's self_channels, a message the owner typed is an instruction for that
             # agent, not a reply that resolves its items. Anything posted through an app or by
             # Doorbell (an agent's own reply) is never delivered back, so an agent can't loop.
             to_self = []
             if self.typed_by_owner(identity, ch, m):
-                for a in self.live_agents(identity):
-                    if m["ts"] > (a["floor_ts"] or "0") and ch in (await self.view(a))["self_channels"]:
-                        to_self.append(a)
+                to_self = [a for a in agents
+                           if m["ts"] > (a["floor_ts"] or "0") and ch in views[a["id"]]["self_channels"]]
             self.observed_ack(identity, ch, m, skip_agents={a["id"] for a in to_self})
             for a in to_self:
                 self.deliver(a, ch, key, m)
             return
         conv = self.q1("SELECT * FROM conv WHERE identity=? AND channel=?", identity, ch)
         mention = f"<@{identity}>" in (m.get("text") or "")
-        for a in self.live_agents(identity):
+        for a in agents:
             if m["ts"] <= (a["floor_ts"] or "0"):
                 continue
-            if self.matches(a, await self.view(a), conv, m, key, mention):
+            if self.matches(a, views[a["id"]], conv, m, key, mention):
                 self.deliver(a, ch, key, m)
 
     def matches(self, a, v, conv, m, key, mention):
@@ -714,11 +745,18 @@ class Daemon:
         else:
             base = max(a["last_acked_ts"] or "0", a["floor_ts"] or "0")
             floor = max(base, f"{now - a['max_catchup']:.6f}")
-        self.db.execute("UPDATE agents SET status='detached', floor_ts=?, inactive_since=NULL WHERE id=?",
-                        (floor, a["id"]))
-        store.audit(self.db, "reactivate", a["name"], floor=floor, policy=a["resume_policy"])
-        a = self.q1("SELECT * FROM agents WHERE id=?", a["id"])
-        # Messages other agents kept fetching while this one was inactive.
+        v = await self.view(a)   # first: it can call Slack; the rest happens in one step
+        with self.atomic():
+            self.db.execute("UPDATE agents SET status='detached', floor_ts=?, inactive_since=NULL WHERE id=?",
+                            (floor, a["id"]))
+            store.audit(self.db, "reactivate", a["name"], floor=floor, policy=a["resume_policy"])
+            a = self.q1("SELECT * FROM agents WHERE id=?", a["id"])
+            if a:
+                self.replay(a, v, floor)
+        return a
+
+    def replay(self, a, v, floor):
+        """Messages other agents kept fetching while this one was inactive."""
         for r in self.q("SELECT raw, channel FROM messages WHERE identity=? AND ts>? ORDER BY ts",
                         a["identity"], floor):
             m = json.loads(r["raw"])
@@ -726,9 +764,8 @@ class Daemon:
                 continue
             conv = self.q1("SELECT * FROM conv WHERE identity=? AND channel=?", a["identity"], r["channel"])
             key = self.thread_key(m)
-            if self.matches(a, await self.view(a), conv, m, key, f"<@{a['identity']}>" in (m.get("text") or "")):
+            if self.matches(a, v, conv, m, key, f"<@{a['identity']}>" in (m.get("text") or "")):
                 self.deliver(a, r["channel"], key, m)
-        return a
 
     async def touch(self, name):
         a = self.q1("SELECT * FROM agents WHERE name=?", name)
