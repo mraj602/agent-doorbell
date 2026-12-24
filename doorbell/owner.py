@@ -10,6 +10,7 @@ import locale
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -69,6 +70,18 @@ def saved_text(path):
             return f.read()
 
 
+def editor_argv(editor):
+    """$VISUAL/$EDITOR as a command line. On Windows: a path with spaces may be quoted or be the
+    whole value, and commands such as `code` are .cmd files, which only a PATH lookup finds."""
+    if os.name != "nt":
+        return shlex.split(editor)
+    if os.path.isfile(editor):
+        argv = [editor]
+    else:   # posix=False keeps backslashes, and the quotes too
+        argv = [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a for a in shlex.split(editor, posix=False)]
+    return [shutil.which(argv[0]) or argv[0], *argv[1:]]
+
+
 def edit_text(text):
     """Edit a draft in $VISUAL/$EDITOR, or inline when neither is set."""
     editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
@@ -77,7 +90,7 @@ def edit_text(text):
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text)
-            subprocess.run([*shlex.split(editor, posix=os.name != "nt"), path], check=False)
+            subprocess.run([*editor_argv(editor), path], check=False)
             return saved_text(path).strip()
         finally:
             os.unlink(path)
