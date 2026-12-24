@@ -6,6 +6,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- One conversation or thread that Slack can't return (you left the channel, it was deleted, a
+  lasting server error) no longer stops every other conversation from being read. It alone is
+  tried again later; a deleted thread is no longer watched.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

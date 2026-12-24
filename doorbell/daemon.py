@@ -490,8 +490,18 @@ class Daemon:
         for w in rows:
             if w["channel"] not in chans and not (w["hot_until"] or 0) > now:
                 continue
-            r = await self.api(identity, "conversations.replies", channel=w["channel"], ts=w["parent_ts"],
-                               oldest=w["watermark"] or w["parent_ts"], limit=200)
+            try:
+                r = await self.api(identity, "conversations.replies", channel=w["channel"], ts=w["parent_ts"],
+                                   oldest=w["watermark"] or w["parent_ts"], limit=200)
+            except Exception as e:
+                later = self.read_failed(e, identity, w["channel"], w["parent_ts"])
+                if isinstance(e, SlackError) and e.error == "thread_not_found":   # deleted: stop watching it
+                    self.db.execute("DELETE FROM thread_watch WHERE identity=? AND channel=? AND parent_ts=?",
+                                    (identity, w["channel"], w["parent_ts"]))
+                else:
+                    self.db.execute("UPDATE thread_watch SET next_poll=? WHERE identity=? AND channel=? "
+                                    "AND parent_ts=?", (later, identity, w["channel"], w["parent_ts"]))
+                continue
             new = [x for x in r.get("messages", []) if x["ts"] > (w["watermark"] or w["parent_ts"])
                    and x["ts"] != w["parent_ts"]]
             for m in sorted(new, key=lambda m: m["ts"]):
@@ -502,6 +512,17 @@ class Daemon:
             self.db.execute("UPDATE thread_watch SET watermark=?, hot_until=?, next_poll=? WHERE identity=? "
                             "AND channel=? AND parent_ts=?", (wm, hot_until, now + nxt, identity,
                                                               w["channel"], w["parent_ts"]))
+
+    def read_failed(self, e, identity, channel, thread=None):
+        """Reading one conversation or thread failed. Put only that one off, so it can't keep the
+        others from being read, and return when to try it again. Errors that concern the whole
+        identity (sign-in, rate limit) are raised."""
+        if isinstance(e, RateLimited) or \
+                isinstance(e, SlackError) and (e.error in FATAL_ERRORS or e.error in ("token_expired", "locked")):
+            raise e
+        store.audit(self.db, "poll_error", identity=identity, channel=channel, thread=thread, error=repr(e))
+        # Slack's own answer (left, deleted, archived) lasts; a network or server error may not.
+        return time.time() + (self.cfg["convlist_every"] if isinstance(e, SlackError) else self.cfg["cadence_hot"])
 
     # ---------- routing ----------
     @staticmethod
@@ -788,8 +809,14 @@ class Daemon:
             due = self.q("SELECT channel FROM conv WHERE identity=? AND next_poll<=? ORDER BY next_poll",
                          ident, time.time())
             for r in due:
-                if r["channel"] in chans:
+                if r["channel"] not in chans:
+                    continue
+                try:
                     await self.poll_conv(ident, r["channel"])
+                except Exception as e:
+                    later = self.read_failed(e, ident, r["channel"])
+                    self.db.execute("UPDATE conv SET next_poll=? WHERE identity=? AND channel=?",
+                                    (later, ident, r["channel"]))
             await self.poll_watched_threads(ident, chans)
             if self.verify.get(ident):
                 await detect.verify(self, ident)

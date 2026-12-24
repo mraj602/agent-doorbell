@@ -298,3 +298,41 @@ def test_self_channels_validation_and_live_add(env):
     assert env.agent(name)["sub"]["self_channels"] == [me_only]
     env.mock.post(me_only, "hello agent", user=env.me)
     assert texts(env.wait_items(name)[0]) == ["hello agent"]
+
+
+def test_one_unreadable_conversation_does_not_stop_the_others(make_env):
+    env = make_env()
+    env.add_identity()
+    gone, other = env.mock.add_channel("gone"), env.mock.add_channel("other")
+    name = env.register({"everyone_in": [gone, other]})
+    for ch in (gone, other):
+        until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                       (ch,)).fetchone(), 15, "first read")
+    del env.mock.channels[gone]   # left or deleted: Slack refuses to read it
+    until(lambda: env.db().execute("SELECT 1 FROM audit WHERE kind='poll_error'").fetchone(), 15, "the error")
+    env.mock.post(other, "still arrives", user=env.mock.add_user("u"))
+    [item] = env.wait_items(name)
+    assert item["messages"][0]["text"] == "still arrives"
+
+
+def test_a_deleted_thread_is_unwatched_and_others_are_still_read(make_env):
+    env = make_env(config={"history_page": 1})
+    env.add_identity()
+    ch = env.mock.add_channel("threads")
+    name = env.register({"everyone_in": [ch]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (ch,)).fetchone(), 15, "first read")
+    u = env.mock.add_user("u2")
+    first, second = env.mock.post(ch, "one", user=env.me), env.mock.post(ch, "two", user=env.me)
+    env.mock.post(ch, "newest", user=u)   # both threads are now outside the history window
+    env.wait_items(name)
+    for p in (first, second):
+        until(lambda: env.db().execute("SELECT 1 FROM thread_watch WHERE parent_ts=?", (p,)).fetchone(),
+              15, "watched")
+    with env.mock.lock:
+        msgs = env.mock.channels[ch]["messages"]
+        msgs.remove(next(m for m in msgs if m["ts"] == first))
+    until(lambda: not env.db().execute("SELECT 1 FROM thread_watch WHERE parent_ts=?", (first,)).fetchone(),
+          15, "unwatched")
+    env.mock.post(ch, "a late reply", user=u, thread_ts=second)
+    until(lambda: any(m["text"] == "a late reply" for i in env.items(name) for m in i["messages"]), 15, "reply")
