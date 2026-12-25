@@ -167,7 +167,7 @@ async def sweep(d, ident):
         # Search (which also returns public channels you haven't joined) had more than the page
         # cap since lo: read the watched conversations from their cursors so nothing is lost.
         read_all_from_cursors(d, ident, f"more than {max_pages * 100} search matches since the last sweep")
-    d.db.execute("UPDATE detect_state SET sweep_wm=? WHERE identity=?", (now, ident))
+    d.swept[ident] = now   # saved once the finds are read (poll_once): a stop before that must not lose them
     sock = d.sockets.get(ident)
     every = d.cfg["socket_sweep_every"] if sock and sock.connected else sweep_interval(d)
     d.next_sweep[ident] = now + every * d.sweep_slow[ident]

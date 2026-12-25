@@ -37,6 +37,9 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   page) is no longer lost when another message follows it at once.
 - A reply in a thread you posted in is no longer skipped when the thread was missing from one read of its
   conversation (Slack returned a short page) and a newer message was read meanwhile.
+- In search mode, messages a sweep had found are no longer lost when the daemon stops before reading them and
+  stays down for more than 5 minutes, and a thread that is due is read even when reading the conversations
+  before it took long.
 
 ## [0.5.0] - 2026-12-22
 

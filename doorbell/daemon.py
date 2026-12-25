@@ -69,6 +69,7 @@ class Daemon:
         self.next_sweep = {}       # identity -> time of the next search sweep
         self.sweep_slow = {}       # identity -> sweep slow-down factor after rate limits (1..8)
         self.last_sweep = {}
+        self.swept = {}            # identity -> time of a sweep whose finds are still being read
         self.verify = {}           # identity -> {(channel, ts): lo} search matches to confirm
         self.sockets = {}          # identity -> detect.SocketRunner
         self.search_ok = {}        # identity -> last known "token has search:read" (see detect.has_search)
@@ -526,11 +527,13 @@ class Daemon:
         first. So the cost stays fixed however many threads are watched. In search and socket
         mode a sweep or an event makes a thread hot instead."""
         now = time.time()
-        rows = self.q("SELECT * FROM thread_watch WHERE identity=? AND hot_until>? AND next_poll<=? AND expires>?",
-                      identity, now, now, now)
+        # next_poll 0: a sweep, an event or a catch-up asked for a read. It is due even when the thread is
+        # no longer hot by now (many conversations are read first, or the daemon was stopped).
+        rows = self.q("SELECT * FROM thread_watch WHERE identity=? AND (hot_until>? AND next_poll<=? OR next_poll=0) "
+                      "AND expires>?", identity, now, now, now)
         if self.modes.get(identity, ("history",))[0] == "history":
             cand = [w for w in self.q("SELECT * FROM thread_watch WHERE identity=? AND mine>0 AND "
-                                      "coalesce(hot_until,0)<=? AND expires>?", identity, now, now)
+                                      "coalesce(hot_until,0)<=? AND next_poll!=0 AND expires>?", identity, now, now)
                     if w["channel"] in chans and not self.in_window(identity, w)]
             cand.sort(key=lambda w: w["watermark"] or w["parent_ts"], reverse=True)
             k = self.cfg["thread_recent"]
@@ -540,7 +543,7 @@ class Daemon:
                 rows.append(due[0])
                 self.thread_slot[identity] = now + self.cfg["thread_watch_every"] / self.cfg["thread_batch"]
         for w in rows:
-            if w["channel"] not in chans and not (w["hot_until"] or 0) > now:
+            if w["channel"] not in chans and not (w["hot_until"] or 0) > now and w["next_poll"]:
                 continue
             try:
                 got = await self.all_pages(identity, "conversations.replies", channel=w["channel"],
@@ -925,6 +928,8 @@ class Daemon:
             await self.poll_watched_threads(ident, chans)
             if self.verify.get(ident):
                 await detect.verify(self, ident)
+            if ident in self.swept:   # what the sweep found is read: the next one may start from there
+                self.db.execute("UPDATE detect_state SET sweep_wm=? WHERE identity=?", (self.swept.pop(ident), ident))
         self.polling &= now_set
 
     async def run_sweep(self, ident):
