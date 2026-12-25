@@ -8,7 +8,7 @@ import os
 import time
 
 from . import sending, store
-from .slackapi import Slack, read_creds, read_token
+from .slackapi import RateLimited, Slack, SlackError, read_creds, read_token
 
 SUB_KEYS = {"dms", "group_dms", "channels", "everyone_in", "users", "usergroups",
             "mentions_of_me", "threads_im_in", "allow_bots", "self_channels"}
@@ -118,7 +118,7 @@ async def op_register(d, req):
     if sub is None:   # no subscription file: keep what the agent already listens to
         sub = json.loads(a["sub_json"] or "{}") if a else {}
     await validate_sub(d, ident, sub)
-    cfg, now = d.cfg, time.time()
+    cfg = d.cfg
     fields = {
         "identity": ident, "sub_json": json.dumps(sub),
         "sub_file": req.get("sub_file") or (a["sub_file"] if a else None),
@@ -131,7 +131,17 @@ async def op_register(d, req):
         raise ValueError("on_manual_reply must be defer | ignore")
     if fields["resume_policy"] not in ("checkpoint", "now"):
         raise ValueError("resume must be checkpoint | now")
+    follows = await d.poll_set(ident, [fields])
+    # Inactive agents count as followers: they catch up from the cursor when they come back.
+    try:
+        follows -= await d.poll_set(ident, d.q("SELECT * FROM agents WHERE identity=?", ident))
+    except (SlackError, RateLimited, OSError):   # signed out, say: only what was surely never read
+        follows = {ch for ch in follows if d.q1("SELECT 1 FROM conv WHERE identity=? AND channel=? AND cursor IS NULL",
+                                                ident, ch)}
+    # Read from here, however long the first read takes to come.
+    d.follow_from_now(ident, follows)
     a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])   # again: validation awaited
+    now = time.time()
     if a:
         sets = ", ".join(f"{k}=?" for k in fields)
         d.db.execute(f"UPDATE agents SET {sets}, last_seen=? WHERE id=?", (*fields.values(), now, a["id"]))
@@ -190,10 +200,7 @@ async def op_sub(d, req):
     # A newly followed conversation starts from now: no backfill of messages sent while unfollowed.
     # (Catch-up from a checkpoint is only for agents coming back from inactivity.)
     after = await d.poll_set(a["identity"], d.live_agents(a["identity"]))
-    for ch in after - before:
-        if (a["identity"], ch) not in d.polling:
-            d.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? AND cursor IS NOT NULL",
-                         (store.ts_now(), a["identity"], ch))
+    d.follow_from_now(a["identity"], {ch for ch in after - before if (a["identity"], ch) not in d.polling})
     store.audit(d.db, "sub_change", a["name"], key=key, action=action, values=values, why=req.get("why"))
     d.notify_desktop(f"{a['name']}: {action} {key} {values} — {req.get('why') or 'no reason given'}")
     return {"sub": sub, "sub_file": a["sub_file"]}
@@ -251,6 +258,37 @@ async def render_msg(d, ident, team_url, ch, m):
             "permalink": permalink(team_url, ch, m["ts"], m.get("thread_ts"))}
 
 
+CONTEXT = 12         # messages of a thread shown around an item
+CONTEXT_PAGES = 5    # most reads for them: a claim must return before its caller gives up (2 minutes)
+
+
+async def recent_thread(d, ident, ch, parent, first):
+    """A thread's messages from about CONTEXT before `first` on. Slack returns replies oldest first
+    and can't be asked for the last ones, so start where the stored replies say, or a day earlier.
+    Only a thread with too few there is read from its start, and not when it is very long."""
+    async def read(oldest):
+        out, cursor = [], None
+        for _ in range(CONTEXT_PAGES):
+            r = await d.api(ident, "conversations.replies", channel=ch, ts=parent, oldest=oldest, limit=999, cursor=cursor)
+            out += r.get("messages", [])
+            cursor = (r.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                return out, True
+        return out, False
+
+    before = d.q("SELECT ts FROM messages WHERE identity=? AND channel=? AND thread_ts=? AND ts!=thread_ts AND ts<? "
+                 "ORDER BY ts DESC LIMIT ?", ident, ch, parent, first, CONTEXT)
+    start = float(before[-1]["ts"]) - 0.000001 if len(before) == CONTEXT else float(first) - 86400
+    if start <= float(parent):
+        return (await read(None))[0]
+    recent, _ = await read(f"{start:.6f}")
+    if len([m for m in recent if m["ts"] < first]) < CONTEXT:
+        whole, complete = await read(None)
+        if complete:
+            return whole
+    return recent
+
+
 async def render_item(d, a, it):
     ident = a["identity"]
     team_url = d.q1("SELECT team_url FROM identities WHERE user_id=?", ident)["team_url"]
@@ -263,8 +301,13 @@ async def render_item(d, a, it):
     context = []
     try:
         if it["thread_key"] != "main":
-            r = await d.api(ident, "conversations.replies", channel=ch, ts=it["thread_key"], limit=30)
-            context = [m for m in r.get("messages", []) if m["ts"] not in item_ts][-12:]
+            thread = await recent_thread(d, ident, ch, it["thread_key"], min(item_ts, default=it["last_ts"]))
+            context = list({m["ts"]: m for m in thread if m["ts"] not in item_ts}.values())[-CONTEXT:]
+            # A reply edited after it was fetched is only seen here.
+            for m in thread:
+                d.edited(ident, ch, m)
+            current = {m["ts"]: m for m in thread if m.get("edited")}
+            msgs = [current.get(m["ts"], m) for m in msgs]
         elif msgs:
             r = await d.api(ident, "conversations.history", channel=ch, latest=msgs[0]["ts"], limit=6)
             context = list(reversed([m for m in r.get("messages", []) if m["ts"] not in item_ts]))

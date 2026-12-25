@@ -570,12 +570,21 @@ async def op_react(d, req):
 
 # ---------- owner: drafts ----------
 def draft_dict(d, r):
-    ctx = d.q("SELECT m.user, m.text FROM item_msgs im JOIN messages m ON m.channel=im.channel AND m.ts=im.ts "
+    ctx = d.q("SELECT m.user, m.text, m.raw FROM item_msgs im JOIN messages m ON m.channel=im.channel AND m.ts=im.ts "
               "WHERE im.item_seq=? ORDER BY m.ts DESC LIMIT 3", r["item_seq"])
     return {"id": r["id"], "agent": r["agent"], "state": r["state"], "to": draft_target(d, r["identity"], r["channel"]),
             "channel": r["channel"], "thread_ts": r["thread_ts"], "text": r["text"],
             "created_at": r["created_at"], "sent_ts": r["sent_ts"], "error": r["error"],
-            "replying_to": [{"user": m["user"], "text": m["text"]} for m in reversed(ctx)]}
+            "replying_to": [{"user": m["user"], "text": m["text"], "edited_since": edited_after(m, r["created_at"])}
+                            for m in reversed(ctx)]}
+
+
+def edited_after(m, when):
+    """The author changed the message after the draft was written, so the draft may answer another text."""
+    try:
+        return float((json.loads(m["raw"]).get("edited") or {}).get("ts") or 0) > (when or 0)
+    except (TypeError, ValueError):
+        return False
 
 
 async def op_drafts(d, req):

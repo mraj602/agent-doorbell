@@ -2,6 +2,7 @@
 import pytest
 
 from conftest import clock_past, until
+import time
 
 
 def texts(item):
@@ -157,7 +158,7 @@ def test_burst_larger_than_a_page_is_paginated(env, alice):
     try:
         for i in range(8):
             env.mock.post(ch, f"burst {i}", user=alice)
-        until(lambda: env.items(name) and len(env.items(name)[0]["messages"]) == 8, what="8 messages")
+        env.wait_delivered(name, 8, 30)
     finally:
         env.mock.max_page = None
     assert texts(env.items(name)[0]) == [f"burst {i}" for i in range(8)]
@@ -298,3 +299,176 @@ def test_self_channels_validation_and_live_add(env):
     assert env.agent(name)["sub"]["self_channels"] == [me_only]
     env.mock.post(me_only, "hello agent", user=env.me)
     assert texts(env.wait_items(name)[0]) == ["hello agent"]
+
+
+def test_one_unreadable_conversation_does_not_stop_the_others(make_env):
+    env = make_env()
+    env.add_identity()
+    gone, other = env.mock.add_channel("gone"), env.mock.add_channel("other")
+    name = env.register({"everyone_in": [gone, other]})
+    for ch in (gone, other):
+        until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                       (ch,)).fetchone(), 15, "first read")
+    del env.mock.channels[gone]   # left or deleted: Slack refuses to read it
+    until(lambda: env.db().execute("SELECT 1 FROM audit WHERE kind='poll_error'").fetchone(), 15, "the error")
+    env.mock.post(other, "still arrives", user=env.mock.add_user("u"))
+    [item] = env.wait_items(name)
+    assert item["messages"][0]["text"] == "still arrives"
+
+
+def test_a_deleted_thread_is_unwatched_and_others_are_still_read(make_env):
+    env = make_env(config={"history_page": 1})
+    env.add_identity()
+    ch = env.mock.add_channel("threads")
+    name = env.register({"everyone_in": [ch]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (ch,)).fetchone(), 15, "first read")
+    u = env.mock.add_user("u2")
+    first, second = env.mock.post(ch, "one", user=env.me), env.mock.post(ch, "two", user=env.me)
+    env.mock.post(ch, "newest", user=u)   # both threads are now outside the history window
+    env.wait_items(name)
+    for p in (first, second):
+        until(lambda: env.db().execute("SELECT 1 FROM thread_watch WHERE parent_ts=?", (p,)).fetchone(),
+              15, "watched")
+    with env.mock.lock:
+        msgs = env.mock.channels[ch]["messages"]
+        msgs.remove(next(m for m in msgs if m["ts"] == first))
+    until(lambda: not env.db().execute("SELECT 1 FROM thread_watch WHERE parent_ts=?", (first,)).fetchone(),
+          15, "unwatched")
+    env.mock.post(ch, "a late reply", user=u, thread_ts=second)
+    until(lambda: any(m["text"] == "a late reply" for i in env.items(name) for m in i["messages"]), 15, "reply")
+
+
+def test_a_long_thread_burst_and_a_long_channel_backlog_lose_nothing(make_env):
+    env = make_env()
+    env.add_identity()
+    thread_ch, busy = env.mock.add_channel("long-thread"), env.mock.add_channel("busy")
+    name = env.register({"everyone_in": [thread_ch, busy]})
+    for ch in (thread_ch, busy):
+        until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                       (ch,)).fetchone(), 15, "first read")
+    u = env.mock.add_user("talker")
+    parent = env.mock.post(thread_ch, "parent", user=u)
+    env.wait_items(name)
+    env.mock.max_page = 3   # Slack returns short pages: more than 5 of them, and several of replies
+    with env.mock.lock:     # all of it arrives between two reads
+        for i in range(20):
+            env.mock.post(thread_ch, f"reply {i}", user=u, thread_ts=parent)
+        for i in range(30):
+            env.mock.post(busy, f"message {i}", user=u)
+    env.wait_delivered(name, 51)
+
+
+def test_context_of_a_long_thread_is_its_latest_messages(env, alice):
+    ch = env.mock.add_channel(f"ctx-{alice}")
+    name = env.register({"everyone_in": [ch]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (ch,)).fetchone(), 15, "first read")
+    parent = env.mock.post(ch, "parent", user=alice)
+    for i in range(60):
+        env.mock.post(ch, f"r{i}", user=alice, thread_ts=parent)
+    env.wait_delivered(name, 61)
+    env.call("ack", name=name, seqs=[i["seq"] for i in env.items(name)])
+    ts = env.mock.post(ch, "newest", user=alice, thread_ts=parent)
+    env.wait_stored(ch, ts)
+    def reads():   # those of `inbox`; the poller asks for 200
+        with env.mock.lock:
+            return sum(1 for c in env.mock.calls if c["method"] == "conversations.replies"
+                       and c["params"]["channel"] == ch and c["params"]["limit"] == "999")
+    before = reads()
+    [item] = env.items(name)
+    assert texts(item) == ["newest"]
+    assert [m["text"] for m in item["context"]] == [f"r{i}" for i in range(48, 60)]
+    assert reads() == before + 1   # however long the thread is
+
+
+@pytest.mark.parametrize("length, want", [(30, range(18, 30)), (3000, range(2990, 3000))])
+def test_context_of_a_thread_doorbell_never_stored_costs_a_bounded_number_of_reads(length, want):
+    """In-process: replies one hour apart, so a day holds 24; Slack pages of 100."""
+    import asyncio
+    from types import SimpleNamespace
+    from doorbell import server
+    step = 3600 if length == 30 else 8640   # ten in the last day
+    replies = [{"ts": f"{1700000000 + step * (i + 1)}.000001", "text": f"r{i}"} for i in range(length)]
+    first, calls = f"{1700000000 + step * length + 60}.000001", []
+
+    async def api(ident, method, oldest=None, cursor=None, **p):
+        calls.append(oldest)
+        got, at = [m for m in replies if m["ts"] > (oldest or "0")], int(cursor or 0)
+        return {"messages": got[at:at + 100],
+                "response_metadata": {"next_cursor": str(at + 100) if at + 100 < len(got) else ""}}
+    d = SimpleNamespace(api=api, q=lambda *a: [])
+    got = asyncio.run(server.recent_thread(d, "U012ABCDEF", "C1", "1700000000.000001", first))
+    assert [m["text"] for m in got][-len(want):] == [f"r{i}" for i in want]
+    assert len(calls) <= 1 + server.CONTEXT_PAGES
+
+
+def test_an_edited_message_shows_its_new_text(env, alice):
+    ch = env.mock.add_channel(f"edit-{alice}")
+    name = env.register({"everyone_in": [ch]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (ch,)).fetchone(), 15, "first read")
+
+    def edit(ts, text):
+        with env.mock.lock:
+            m = next(m for m in env.mock.channels[ch]["messages"] if m["ts"] == ts)
+            m.update(text=text, edited={"user": alice, "ts": ts})
+    top = env.mock.post(ch, "delete it", user=alice)
+    env.wait_items(name)
+    reply = env.mock.post(ch, "today", user=alice, thread_ts=top)
+    env.wait_items(name, n=2)
+    edit(top, "do not delete it")
+    edit(reply, "tomorrow")
+    until(lambda: [texts(i) for i in env.items(name)] == [["do not delete it"], ["tomorrow"]], 15, "the edits")
+    assert len(env.items(name)) == 2   # nothing is delivered again
+
+
+def test_a_failed_reply_read_does_not_lose_another_threads_replies(make_env):
+    env = make_env()
+    env.add_identity()
+    ch = env.mock.add_channel("two-threads")
+    name = env.register({"everyone_in": [ch]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (ch,)).fetchone(), 15, "first read")
+    u = env.mock.add_user("u3")
+    older, newer = env.mock.post(ch, "older", user=u), env.mock.post(ch, "newer", user=u)
+    env.wait_items(name)
+    real, failed = env.mock.m_conversations_replies, []
+
+    def flaky(p):   # Slack fails the second thread's read, a few times
+        if p["ts"] == older and len(failed) < 2:
+            failed.append(1)
+            raise KeyError("internal_error")
+        return real(p)
+    env.mock.m_conversations_replies = flaky
+    with env.mock.lock:
+        env.mock.post(ch, "reply in the older one", user=u, thread_ts=older)
+        env.mock.post(ch, "reply in the newer one", user=u, thread_ts=newer)
+
+    def got():
+        rows = env.db().execute("SELECT m.text FROM deliveries d JOIN messages m USING(channel, ts)")
+        return {"reply in the older one", "reply in the newer one"} <= {r["text"] for r in rows}
+    until(got, 30, "both replies")
+
+
+@pytest.mark.parametrize("how", ["outage", "restart"])
+def test_a_conversation_opened_while_the_list_could_not_be_read_loses_nothing(make_env, how):
+    env = make_env()
+    env.add_identity()
+    seen = env.mock.add_channel("seen")
+    name = env.register({"dms": "all", "channels": [seen]})
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (seen,)).fetchone(), 15, "first read")
+    if how == "outage":
+        env.mock.errors["users.conversations"] = "internal_error"
+    else:
+        env.stop_daemon()
+    u = env.mock.add_user("newcomer")
+    env.mock.post(env.mock.add_dm(u), "first contact", user=u)
+    time.sleep(3)   # longer than two list refreshes (0.5 s apart here)
+    if how == "outage":
+        del env.mock.errors["users.conversations"]
+    else:
+        env.start()
+    [item] = env.wait_items(name)
+    assert texts(item) == ["first contact"]

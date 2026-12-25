@@ -9,6 +9,38 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 ### Fixed
 
 - Setting the computer's clock back no longer stops Doorbell reading Slack for as long as the jump.
+- A message is stored and queued in one step. Before, a failed Slack lookup or a stop of the daemon
+  between the two left a message that was never delivered.
+- Thread replies are no longer lost when a later read in the same pass fails (a rate limit or a
+  server error), or the daemon stops in the middle of it. The next pass goes on with the threads
+  that were not read yet.
+- One conversation or thread that Slack can't return (you left the channel, it was deleted, a
+  lasting server error) no longer stops every other conversation from being read. It alone is
+  tried again later; a deleted thread is no longer watched.
+- No more lost messages after a long gap or a burst: replies past the first 200 of a thread and
+  conversation messages past the first 1000 are now read too, and so are the threads under them.
+- The context of an item in a long thread is the thread's latest messages, not the ones near its start.
+- A message edited after it was queued is shown with its new text (thread replies, and messages
+  still within the conversation's latest page). It is not delivered again. `doorbell review` says so
+  when a message was edited after the draft that answers it. Deleted messages are still shown as they
+  were.
+- A new conversation that appeared while Doorbell could not list conversations (a Slack outage, or
+  the daemon being down for more than a few minutes) is now read from the last good listing, so its
+  first messages are not skipped.
+- Messages sent after an agent was registered, or a channel was added to its subscription, but before
+  Doorbell read that conversation for the first time are now delivered. Before, the first read
+  started from the newest message it found and skipped them. That took a second or two on a short
+  watch list, minutes on a long one.
+- A channel followed again after a while is read from that moment, also when the agent's whole subscription
+  was registered again, and also in its older threads. Messages sent while nobody followed it are not
+  delivered, and a search sweep no longer brings the last 5 minutes from before it was followed.
+- A thread reply sent while Doorbell was reading a conversation's backlog (more new messages than one
+  page) is no longer lost when another message follows it at once.
+- A reply in a thread you posted in is no longer skipped when the thread was missing from one read of its
+  conversation (Slack returned a short page) and a newer message was read meanwhile.
+- In search mode, messages a sweep had found are no longer lost when the daemon stops before reading them and
+  stays down for more than 5 minutes, and a thread that is due is read even when reading the conversations
+  before it took long.
 
 ## [0.5.0] - 2026-12-22
 

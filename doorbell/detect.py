@@ -167,7 +167,7 @@ async def sweep(d, ident):
         # Search (which also returns public channels you haven't joined) had more than the page
         # cap since lo: read the watched conversations from their cursors so nothing is lost.
         read_all_from_cursors(d, ident, f"more than {max_pages * 100} search matches since the last sweep")
-    d.db.execute("UPDATE detect_state SET sweep_wm=? WHERE identity=?", (now, ident))
+    d.swept[ident] = now   # saved once the finds are read (poll_once): a stop before that must not lose them
     sock = d.sockets.get(ident)
     every = d.cfg["socket_sweep_every"] if sock and sock.connected else sweep_interval(d)
     d.next_sweep[ident] = now + every * d.sweep_slow[ident]
@@ -190,14 +190,18 @@ async def mark_hot(d, ident, hits, lo):
             continue
         parent = thread_parent(m)
         mention = f"<@{ident}>" in (m.get("text") or "")
-        if parent and (ch in chans or mention or d.q1(
-                "SELECT 1 FROM thread_watch WHERE identity=? AND channel=? AND parent_ts=? AND mine>0",
-                ident, ch, parent)):
-            d.upsert_watch(ident, ch, parent, f"{lo:.6f}")
+        watched = parent and d.q1("SELECT 1 FROM thread_watch WHERE identity=? AND channel=? AND parent_ts=? AND mine>0",
+                                  ident, ch, parent)
+        # A sweep looks back further than a conversation followed just now is read from. What was sent
+        # before counts as in one nobody follows: only mentions and threads I'm in.
+        since = d.followed_at.get((ident, ch), "")
+        followed = ch in chans and ts > since
+        if parent and (followed or mention or watched):
+            d.upsert_watch(ident, ch, parent, f"{lo:.6f}" if mention or watched else max(f"{lo:.6f}", since))
             d.db.execute("UPDATE thread_watch SET hot_until=?, next_poll=0 WHERE identity=? AND channel=? "
                          "AND parent_ts=?", (now + d.cfg["hot_for"], ident, ch, parent))
             hot.add((ch, parent))
-        elif ch in chans:
+        elif followed:
             # Read from just before the match, so the read includes it (re-reading is harmless:
             # stored messages aren't routed twice).
             before = f"{float(ts) - 0.000001:.6f}"
@@ -207,7 +211,7 @@ async def mark_hot(d, ident, hits, lo):
             hot.add((ch, None))
             # Search doesn't say for sure whether a match is a thread reply. If reading the
             # conversation doesn't turn it up, verify() looks it up as one.
-            d.verify.setdefault(ident, {})[(ch, ts)] = lo
+            d.verify.setdefault(ident, {})[(ch, ts)] = max(lo, float(since or 0))
         elif mention and wants_mentions and d.q1("SELECT 1 FROM conv WHERE identity=? AND channel=?", ident, ch):
             # A mention in a conversation nobody watches: read just that message.
             try:
