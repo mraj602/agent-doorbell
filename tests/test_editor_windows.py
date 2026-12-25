@@ -18,7 +18,7 @@ def started(monkeypatch, editor, found=lambda name: None, files=()):
         m.delenv("VISUAL", raising=False)
         m.setenv("EDITOR", editor)
         m.setattr(shutil, "which", found)
-        m.setattr(subprocess, "run", lambda cmd, **kw: argv.extend(cmd))
+        m.setattr(subprocess, "run", lambda cmd, **kw: argv.extend(cmd) or subprocess.CompletedProcess(cmd, 0))
         real_isfile = owner.os.path.isfile
         m.setattr(owner.os.path, "isfile", lambda p: p in files or real_isfile(p))
         m.setattr(owner.os, "name", "nt")
