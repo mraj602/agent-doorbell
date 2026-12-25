@@ -8,6 +8,7 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ### Fixed
 
+- Setting the computer's clock back no longer stops Doorbell reading Slack for as long as the jump.
 - A message is stored and queued in one step. Before, a failed Slack lookup or a stop of the daemon
   between the two left a message that was never delivered.
 - Thread replies are no longer lost when a later read in the same pass fails (a rate limit or a
