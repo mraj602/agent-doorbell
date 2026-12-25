@@ -251,6 +251,37 @@ async def render_msg(d, ident, team_url, ch, m):
             "permalink": permalink(team_url, ch, m["ts"], m.get("thread_ts"))}
 
 
+CONTEXT = 12         # messages of a thread shown around an item
+CONTEXT_PAGES = 5    # most reads for them: a claim must return before its caller gives up (2 minutes)
+
+
+async def recent_thread(d, ident, ch, parent, first):
+    """A thread's messages from about CONTEXT before `first` on. Slack returns replies oldest first
+    and can't be asked for the last ones, so start where the stored replies say, or a day earlier.
+    Only a thread with too few there is read from its start, and not when it is very long."""
+    async def read(oldest):
+        out, cursor = [], None
+        for _ in range(CONTEXT_PAGES):
+            r = await d.api(ident, "conversations.replies", channel=ch, ts=parent, oldest=oldest, limit=999, cursor=cursor)
+            out += r.get("messages", [])
+            cursor = (r.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                return out, True
+        return out, False
+
+    before = d.q("SELECT ts FROM messages WHERE identity=? AND channel=? AND thread_ts=? AND ts!=thread_ts AND ts<? "
+                 "ORDER BY ts DESC LIMIT ?", ident, ch, parent, first, CONTEXT)
+    start = float(before[-1]["ts"]) - 0.000001 if len(before) == CONTEXT else float(first) - 86400
+    if start <= float(parent):
+        return (await read(None))[0]
+    recent, _ = await read(f"{start:.6f}")
+    if len([m for m in recent if m["ts"] < first]) < CONTEXT:
+        whole, complete = await read(None)
+        if complete:
+            return whole
+    return recent
+
+
 async def render_item(d, a, it):
     ident = a["identity"]
     team_url = d.q1("SELECT team_url FROM identities WHERE user_id=?", ident)["team_url"]
@@ -263,8 +294,8 @@ async def render_item(d, a, it):
     context = []
     try:
         if it["thread_key"] != "main":
-            r = await d.api(ident, "conversations.replies", channel=ch, ts=it["thread_key"], limit=30)
-            context = [m for m in r.get("messages", []) if m["ts"] not in item_ts][-12:]
+            thread = await recent_thread(d, ident, ch, it["thread_key"], min(item_ts, default=it["last_ts"]))
+            context = list({m["ts"]: m for m in thread if m["ts"] not in item_ts}.values())[-CONTEXT:]
         elif msgs:
             r = await d.api(ident, "conversations.history", channel=ch, latest=msgs[0]["ts"], limit=6)
             context = list(reversed([m for m in r.get("messages", []) if m["ts"] not in item_ts]))
