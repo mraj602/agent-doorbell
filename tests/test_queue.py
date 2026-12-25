@@ -466,3 +466,25 @@ def test_an_agent_kept_past_purge_after_loses_its_send_grant(monkeypatch, tmp_pa
     d.lifecycle()
     assert d.q1("SELECT 1 FROM agents") and d.q1("SELECT 1 FROM items")
     assert not d.q1("SELECT 1 FROM grants")
+
+
+
+
+def test_a_requeued_item_of_a_kept_agent_is_not_purged(monkeypatch, tmp_path):
+    import asyncio
+    from doorbell import config, server
+    from doorbell.daemon import Daemon
+    for k, f in (("HOME", ""), ("DB", "doorbell.db"), ("CONFIG_FILE", "config.yaml")):
+        monkeypatch.setattr(config, k, tmp_path / f)
+    (tmp_path / "config.yaml").write_text("notify: false\n")
+    d = Daemon()
+    d.db.execute("INSERT INTO agents(id, name, identity, status, inactive_since) "
+                 "VALUES(1, 'a', 'U012ABCDEF', 'inactive', ?)", (time.time() - 8 * 86400,))
+    d.db.execute("INSERT INTO items(agent_id, channel, thread_key, state) VALUES(1, 'D1', 'main', 'stuck')")
+    d.lifecycle()
+    asyncio.run(server.op_retry(d, {"all": True}))
+    d.lifecycle()
+    assert d.q1("SELECT state FROM items")["state"] == "pending"
+    d.db.execute("UPDATE agents SET inactive_since=?", (time.time() - 8 * 86400,))   # nobody came for it
+    d.lifecycle()
+    assert not d.q1("SELECT 1 FROM agents")

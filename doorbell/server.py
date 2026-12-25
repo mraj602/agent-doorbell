@@ -547,6 +547,8 @@ async def op_retry(d, req):
     for r in rows:
         d.db.execute("UPDATE items SET state='pending', attempts=0, lease_until=NULL, updated_at=? "
                      "WHERE seq=? AND state!='done'", (time.time(), r["seq"]))
+        # A kept agent (held or stuck items, long inactive) would be purged on the next tick, item included.
+        d.db.execute("UPDATE agents SET inactive_since=? WHERE id=? AND status='inactive'", (time.time(), r["agent_id"]))
         store.audit(d.db, "requeue", seq=r["seq"])
         merged += d.merge_pending(r["seq"])
         d.wake(r["agent_id"])
