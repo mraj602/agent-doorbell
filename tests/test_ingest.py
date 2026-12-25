@@ -231,6 +231,25 @@ def test_a_channel_followed_again_is_read_from_then(slack, how):
     assert queued(d) == ["parent", "reply", "after", "reply after"]
 
 
+def test_a_sweep_does_not_deliver_what_was_sent_before_a_channel_was_followed(slack):
+    d, mock = slack
+    mock.scopes, d.cfg["detect"] = REQUIRED_SCOPES + ["search:read"], "search"
+    u, first, later = mock.add_user("u"), mock.add_channel("c1"), mock.add_channel("c2")
+    register(d, everyone_in=[first])
+    asyncio.run(d.poll_once())
+    parent = mock.post(later, "before", user=u)
+    mock.post(later, "reply before", user=u, thread_ts=parent)
+    clock_past(mock.post(later, f"<@{mock.me}>", user=u))   # a mention comes from any conversation
+    asyncio.run(server.op_sub(d, {"name": "a", "action": "add", "key": "everyone_in", "values": [later]}))
+    clock_past(time.time())
+    mock.post(later, "after", user=u)
+    mock.post(later, "reply after", user=u, thread_ts=parent)
+    for _ in range(3):
+        d.next_sweep.clear()
+        asyncio.run(d.poll_once())
+    assert queued(d) == [f"<@{mock.me}>", "after", "reply after"]
+
+
 def test_registering_again_keeps_the_place_and_an_inactive_agents_catch_up(slack):
     d, mock = slack
     u, ch = mock.add_user("u"), mock.add_channel("c")

@@ -57,6 +57,7 @@ class Daemon:
         self.last_usergroups = {}
         self.last_userlist = {}
         self.polling = set()       # (identity, channel) currently in the poll set
+        self.followed_at = {}      # (identity, channel) -> ts it was followed from, for sweeps (they look back)
         self.first_listing = set()   # identities listed for the first time, not polled since
         self.started = time.time()
         self.api_total = 0
@@ -394,6 +395,7 @@ class Daemon:
         """Conversations no agent followed until now: nothing sent there before is delivered."""
         now = store.ts_now()
         for ch in chans:
+            self.followed_at[(identity, ch)] = now
             self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=?", (now, identity, ch))
             if self.modes.get(identity, (None,))[0] == "history":
                 # Threads from when it was followed before. In search and socket mode, and while a thread
@@ -887,9 +889,11 @@ class Daemon:
                     # read. That can come minutes later (many conversations, a rate limit, a restart).
                     # Any other conversation joined just now (someone was added to a user group an
                     # agent follows): nothing from before, like after `doorbell sub`.
-                    start = max(since, floor) if ident in self.first_listing else store.ts_now()
-                    self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? AND cursor IS NULL",
-                                    (start, ident, ch))
+                    if ident in self.first_listing:
+                        self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? AND cursor IS NULL",
+                                        (max(since, floor), ident, ch))
+                    elif self.q1("SELECT 1 FROM conv WHERE identity=? AND channel=? AND cursor IS NULL", ident, ch):
+                        self.follow_from_now(ident, [ch])
                     if mode == "history":   # otherwise a sweep or an event says when to read it
                         self.db.execute("UPDATE conv SET next_poll=0 WHERE identity=? AND channel=?", (ident, ch))
                 now_set.add((ident, ch))
