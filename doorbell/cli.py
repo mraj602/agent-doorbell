@@ -188,7 +188,7 @@ def build_parser():
     a.add_argument("--name")
     a.add_argument("--outcome", default="handled",
                    help="replied | drafted | reacted | ignored | escalated | handled; held keeps the item "
-                        "open for the owner without redelivering it")
+                        "open for the owner without redelivering it; any other word is refused")
     a.add_argument("--note")
 
     ds = sp.add_parser("dispatch", help="headless runner: wait, run a command per batch, repeat")

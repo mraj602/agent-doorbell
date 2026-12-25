@@ -6,6 +6,12 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `doorbell ack` accepted any outcome word and closed the item, so a typo such as
+  `--outcome hold` (for `held`) closed for good an item that was meant to stay open. Unknown
+  outcomes are now refused.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
