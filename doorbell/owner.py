@@ -83,14 +83,22 @@ def editor_argv(editor):
 
 
 def edit_text(text):
-    """Edit a draft in $VISUAL/$EDITOR, or inline when neither is set."""
+    """Edit a draft in $VISUAL/$EDITOR, or inline when neither is set. None when the editor could not
+    be started or reported a failure (`:cq` in vim): the text was not edited, so it must not be sent."""
     editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
     if editor:
         fd, path = tempfile.mkstemp(suffix=".md", text=True)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text)
-            subprocess.run([*editor_argv(editor), path], check=False)
+            try:
+                rc = subprocess.run([*editor_argv(editor), path], check=False).returncode
+            except (OSError, ValueError) as e:   # not found, or $EDITOR has an open quote
+                print(f"Could not start the editor {editor!r}: {e}")
+                return None
+            if rc:
+                print(f"The editor ended with an error (exit code {rc}).")
+                return None
             return saved_text(path).strip()
         finally:
             os.unlink(path)
@@ -139,6 +147,9 @@ def review(call):
                 text = dr["text"]
                 if c == "e":
                     text = edit_text(text)
+                    if text is None:
+                        print("Nothing sent.")
+                        continue
                     if not text:
                         print("Empty text; skipped.")
                         break

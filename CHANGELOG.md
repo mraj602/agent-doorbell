@@ -8,6 +8,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ### Fixed
 
+- `doorbell review`, "edit and approve": when the editor fails, can't be started or is left with
+  `:cq`, the unchanged draft is no longer treated as edited. Doorbell says so and asks again.
 - `doorbell review` [e]dit starts the editor on Windows when `EDITOR` holds a quoted path, a path
   with spaces, or a command such as `code --wait` that is a `.cmd` file. It crashed before.
 - Editing a draft in `doorbell review` keeps every character. The draft went to the editor in the
