@@ -151,7 +151,7 @@ def validate(user, where=CONFIG_FILE):
 def load():
     cfg = dict(DEFAULTS)
     if CONFIG_FILE.exists():
-        user = yaml.safe_load(CONFIG_FILE.read_text()) or {}
+        user = yaml.safe_load(CONFIG_FILE.read_text(encoding="utf-8-sig")) or {}
         if "claude_app_ids" in user:   # name used before the first release
             user.setdefault("agent_app_ids", user.pop("claude_app_ids"))
         if not isinstance(user, dict):

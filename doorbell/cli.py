@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from . import __version__, config, folder
+from . import folder as agent_folder
 
 
 class DaemonDown(Exception):
@@ -58,7 +59,7 @@ def agent_name(args):
         return args.name
     f = Path.cwd() / ".doorbell-agent"
     if f.exists():
-        return f.read_text().strip()
+        return folder.read_marker(f)
     raise SystemExit("error: pass --name or run from a folder with a .doorbell-agent file")
 
 
@@ -75,7 +76,7 @@ HOOK_OUTCOMES = {
 def folder_agent(ev):
     """The agent whose folder the session runs in, or None outside an agent folder."""
     f = Path(ev.get("cwd") or ".") / ".doorbell-agent"
-    return f.read_text().strip() if f.exists() else None
+    return folder.read_marker(f) if f.exists() else None
 
 
 def hook_post_tool_use():
@@ -442,7 +443,7 @@ def sub_cmd(args):
 def config_cmd(args):
     """`doorbell config`: read or edit config.yaml. Unknown keys and bad values are refused before
     anything is written; the running daemon reloads the file within a few seconds."""
-    current = yaml.safe_load(config.CONFIG_FILE.read_text()) if config.CONFIG_FILE.exists() else {}
+    current = yaml.safe_load(config.CONFIG_FILE.read_text(encoding="utf-8-sig")) if config.CONFIG_FILE.exists() else {}
     current = current or {}
     if args.action == "get":
         cfg = config.load()
@@ -466,7 +467,7 @@ def config_cmd(args):
     config.HOME.mkdir(parents=True, exist_ok=True)
     import tempfile
     fd, tmp = tempfile.mkstemp(dir=config.HOME, prefix=".config.", suffix=".tmp")
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(yaml.safe_dump(current, sort_keys=True))
     os.replace(tmp, config.CONFIG_FILE)
     return out({"saved": str(config.CONFIG_FILE), args.key: current.get(args.key, config.DEFAULTS[args.key])})
@@ -650,7 +651,7 @@ def agent_name_in(folder, args):
         return args.name
     f = Path(folder) / ".doorbell-agent"
     if f.exists():
-        return f.read_text().strip()
+        return agent_folder.read_marker(f)
     raise SystemExit(f"error: pass --name or point --dir at a folder with a .doorbell-agent file")
 
 

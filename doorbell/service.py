@@ -201,7 +201,7 @@ def service(action, dispatch, folder, command, handoff=None, handoff_ok=None, ac
             print(f"removed {path}")
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         print(f"wrote {path}")
         if mac:
             if not launchd_load(f"dev.agent-doorbell.{name}", path):

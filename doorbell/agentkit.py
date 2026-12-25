@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 def template(name):
-    return resources.files("doorbell.templates").joinpath(name).read_text()
+    return resources.files("doorbell.templates").joinpath(name).read_text(encoding="utf-8")
 
 
 def doorbell_argv():
@@ -36,7 +36,7 @@ def write(path, text, force, made):
         print(f"  keep   {path} (exists; --force to overwrite)")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     made.append(path)
     print(f"  wrote  {path}")
 
