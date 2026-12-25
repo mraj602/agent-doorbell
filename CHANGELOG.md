@@ -8,6 +8,9 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ### Fixed
 
+- An agent that stayed inactive for `purge_after` (7 days) is no longer purged while it has `held`
+  or `stuck` items. The owner is told once; the agent is purged after they are closed. Its send
+  grant still ends after `purge_after`.
 - Re-queuing a held or stuck item whose conversation or thread got a newer message no longer leaves
   two pending items: the newer one is merged into the re-queued one (outcome `merged`).
 

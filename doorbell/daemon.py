@@ -740,13 +740,34 @@ class Daemon:
                         self.db.execute("UPDATE agents SET last_alert=? WHERE id=?", (now, a["id"]))
                         self.notify_desktop(f"agent {a['name']} isn't consuming; backlog waiting")
             elif a["status"] == "inactive" and now - (a["inactive_since"] or now) > cfg["purge_after"]:
-                self.delete_agent(a["id"])
-                store.audit(self.db, "purged", a["name"])
+                self.purge(a)
         cutoff = now - cfg["message_retention"]
         self.db.execute("DELETE FROM messages WHERE fetched_at < ? AND NOT EXISTS (SELECT 1 FROM item_msgs im "
                         "JOIN items i ON i.seq=im.item_seq WHERE im.ts=messages.ts AND i.state!='done')", (cutoff,))
         self.db.execute("DELETE FROM api_calls WHERE ts < ?", (now - 86400,))
         self.db.execute("DELETE FROM thread_watch WHERE expires < ?", (now,))
+
+    def purge(self, a):
+        """Drop an agent that stayed inactive, unless it has held or stuck items: those wait for
+        the owner, who is told once. The agent goes on the first tick after they are closed."""
+        seqs = [r["seq"] for r in self.q("SELECT seq FROM items WHERE agent_id=? AND state IN ('held','stuck') "
+                                         "ORDER BY seq", a["id"])]
+        if not seqs:
+            self.delete_agent(a["id"])
+            store.audit(self.db, "purged", a["name"])
+            return
+        if self.q1("SELECT 1 FROM audit WHERE kind='purge_deferred' AND agent=? AND ts>=?",
+                   a["name"], a["inactive_since"]):
+            return
+        # Kept for the owner's sake only: its permission to send ends now, as it did with the purge.
+        self.db.execute("DELETE FROM grants WHERE agent=?", (a["name"],))
+        self.db.execute("DELETE FROM send_requests WHERE agent=?", (a["name"],))
+        store.audit(self.db, "purge_deferred", a["name"], seqs=seqs)
+        msg = (f"{a['name']}: inactive, but kept because item(s) {', '.join(map(str, seqs))} are held or stuck. "
+               f"Close them (doorbell ack <seq> --name {a['name']}) or drop the agent "
+               f"(doorbell deregister --name {a['name']})")
+        print(f"doorbelld: {msg}", file=sys.stderr, flush=True)
+        self.notify_desktop(msg)
 
     def delete_agent(self, agent_id):
         for t in ("deliveries", "items"):

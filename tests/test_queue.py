@@ -429,3 +429,62 @@ def test_sigterm_stops_the_daemon_cleanly_with_a_waiter_connected(make_env):
     assert not e.endpoint.exists()
     w.kill()
     w.communicate()
+
+
+def test_an_inactive_agent_with_held_items_is_kept(make_env):
+    env = make_env(config={"purge_after": 1})
+    env.add_identity()
+    alice = env.mock.add_user("alice")
+    dm = env.mock.add_dm(alice)
+    keeper = env.register({"dms": "all"}, name="keeper", idle_ttl=1)
+    until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                   (dm,)).fetchone(), 15, "first read")
+    env.mock.post(dm, "for the owner", user=alice)
+    [item] = env.wait_items(keeper)
+    env.call("ack", name=keeper, seqs=[item["seq"]], outcome="held")
+    env.register({"dms": "none"}, name="empty", idle_ttl=1)
+    until(lambda: env.agent("empty") is None, 20, "the agent without such items is purged")
+    until(lambda: "kept because item(s)" in (env.home / "daemon.log").read_text(), 20, "owner told")
+    time.sleep(1)   # several more lifecycle ticks
+    assert env.agent(keeper)["items"] == {"held": 1}
+    assert (env.home / "daemon.log").read_text().count("kept because item(s)") == 1
+    env.call("deregister", name=keeper)
+
+
+def test_an_agent_kept_past_purge_after_loses_its_send_grant(monkeypatch, tmp_path):
+    from doorbell import config
+    from doorbell.daemon import Daemon
+    for k, f in (("HOME", ""), ("DB", "doorbell.db"), ("CONFIG_FILE", "config.yaml")):
+        monkeypatch.setattr(config, k, tmp_path / f)
+    (tmp_path / "config.yaml").write_text("notify: false\n")
+    d = Daemon()
+    long_ago = time.time() - 8 * 86400
+    d.db.execute("INSERT INTO agents(id, name, identity, status, inactive_since) "
+                 "VALUES(1, 'a', 'U012ABCDEF', 'inactive', ?)", (long_ago,))
+    d.db.execute("INSERT INTO items(agent_id, channel, thread_key, state) VALUES(1, 'D1', 'main', 'held')")
+    d.db.execute("INSERT INTO grants VALUES('U012ABCDEF', 'a', 'mac', ?)", (long_ago,))
+    d.lifecycle()
+    assert d.q1("SELECT 1 FROM agents") and d.q1("SELECT 1 FROM items")
+    assert not d.q1("SELECT 1 FROM grants")
+
+
+
+
+def test_a_requeued_item_of_a_kept_agent_is_not_purged(monkeypatch, tmp_path):
+    import asyncio
+    from doorbell import config, server
+    from doorbell.daemon import Daemon
+    for k, f in (("HOME", ""), ("DB", "doorbell.db"), ("CONFIG_FILE", "config.yaml")):
+        monkeypatch.setattr(config, k, tmp_path / f)
+    (tmp_path / "config.yaml").write_text("notify: false\n")
+    d = Daemon()
+    d.db.execute("INSERT INTO agents(id, name, identity, status, inactive_since) "
+                 "VALUES(1, 'a', 'U012ABCDEF', 'inactive', ?)", (time.time() - 8 * 86400,))
+    d.db.execute("INSERT INTO items(agent_id, channel, thread_key, state) VALUES(1, 'D1', 'main', 'stuck')")
+    d.lifecycle()
+    asyncio.run(server.op_retry(d, {"all": True}))
+    d.lifecycle()
+    assert d.q1("SELECT state FROM items")["state"] == "pending"
+    d.db.execute("UPDATE agents SET inactive_since=?", (time.time() - 8 * 86400,))   # nobody came for it
+    d.lifecycle()
+    assert not d.q1("SELECT 1 FROM agents")
