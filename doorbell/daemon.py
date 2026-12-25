@@ -390,6 +390,17 @@ class Daemon:
             out |= {ch for ch in v["channels"] | v["everyone_in"] | v["self_channels"] if ch in convs}
         return out
 
+    def follow_from_now(self, identity, chans):
+        """Conversations no agent followed until now: nothing sent there before is delivered."""
+        now = store.ts_now()
+        for ch in chans:
+            self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=?", (now, identity, ch))
+            if self.modes.get(identity, (None,))[0] == "history":
+                # Threads from when it was followed before. In search and socket mode, and while a thread
+                # is hot, threads I'm in are read in conversations nobody follows too: leave those.
+                self.db.execute("UPDATE thread_watch SET watermark=max(coalesce(watermark,''), ?) WHERE identity=? "
+                                "AND channel=? AND coalesce(hot_until,0)<=?", (now, identity, ch, time.time()))
+
     # ---------- polling ----------
     def cadence(self, hot_until, identity=None):
         """Seconds to the next read of a conversation or thread. Hot (something new in the last

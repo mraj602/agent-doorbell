@@ -8,7 +8,7 @@ import os
 import time
 
 from . import sending, store
-from .slackapi import Slack, read_creds, read_token
+from .slackapi import RateLimited, Slack, SlackError, read_creds, read_token
 
 SUB_KEYS = {"dms", "group_dms", "channels", "everyone_in", "users", "usergroups",
             "mentions_of_me", "threads_im_in", "allow_bots", "self_channels"}
@@ -118,7 +118,7 @@ async def op_register(d, req):
     if sub is None:   # no subscription file: keep what the agent already listens to
         sub = json.loads(a["sub_json"] or "{}") if a else {}
     await validate_sub(d, ident, sub)
-    cfg, now = d.cfg, time.time()
+    cfg = d.cfg
     fields = {
         "identity": ident, "sub_json": json.dumps(sub),
         "sub_file": req.get("sub_file") or (a["sub_file"] if a else None),
@@ -132,7 +132,16 @@ async def op_register(d, req):
     if fields["resume_policy"] not in ("checkpoint", "now"):
         raise ValueError("resume must be checkpoint | now")
     follows = await d.poll_set(ident, [fields])
+    # Inactive agents count as followers: they catch up from the cursor when they come back.
+    try:
+        follows -= await d.poll_set(ident, d.q("SELECT * FROM agents WHERE identity=?", ident))
+    except (SlackError, RateLimited, OSError):   # signed out, say: only what was surely never read
+        follows = {ch for ch in follows if d.q1("SELECT 1 FROM conv WHERE identity=? AND channel=? AND cursor IS NULL",
+                                                ident, ch)}
+    # Read from here, however long the first read takes to come.
+    d.follow_from_now(ident, follows)
     a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])   # again: validation awaited
+    now = time.time()
     if a:
         sets = ", ".join(f"{k}=?" for k in fields)
         d.db.execute(f"UPDATE agents SET {sets}, last_seen=? WHERE id=?", (*fields.values(), now, a["id"]))
@@ -152,10 +161,6 @@ async def op_register(d, req):
         d.notify_desktop(f"new agent {req['name']} registered, with subscription {fields['sub_json']}")
         a = d.q1("SELECT * FROM agents WHERE name=?", req["name"])
         created = True
-    # A conversation nobody followed before is read from here, however long its first read takes to come.
-    for ch in follows:
-        d.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? AND cursor IS NULL",
-                     (f"{now:.6f}", ident, ch))
     return {"created": created, "agent": agent_dict(d, a)}
 
 
@@ -195,10 +200,7 @@ async def op_sub(d, req):
     # A newly followed conversation starts from now: no backfill of messages sent while unfollowed.
     # (Catch-up from a checkpoint is only for agents coming back from inactivity.)
     after = await d.poll_set(a["identity"], d.live_agents(a["identity"]))
-    for ch in after - before:
-        if (a["identity"], ch) not in d.polling:
-            d.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=?",
-                         (store.ts_now(), a["identity"], ch))
+    d.follow_from_now(a["identity"], {ch for ch in after - before if (a["identity"], ch) not in d.polling})
     store.audit(d.db, "sub_change", a["name"], key=key, action=action, values=values, why=req.get("why"))
     d.notify_desktop(f"{a['name']}: {action} {key} {values} — {req.get('why') or 'no reason given'}")
     return {"sub": sub, "sub_file": a["sub_file"]}

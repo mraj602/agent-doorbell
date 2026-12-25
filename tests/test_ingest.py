@@ -204,6 +204,60 @@ def test_old_dms_of_someone_who_joins_a_followed_group_are_not_delivered(slack):
     assert queued(d) == ["after"]
 
 
+@pytest.mark.parametrize("how", ["sub", "register"])
+def test_a_channel_followed_again_is_read_from_then(slack, how):
+    d, mock = slack
+    u, kept, ch = mock.add_user("u"), mock.add_channel("c1"), mock.add_channel("c2")
+
+    def follow(action):
+        if how == "sub":
+            asyncio.run(server.op_sub(d, {"name": "a", "action": action, "key": "everyone_in", "values": [ch]}))
+        else:
+            register(d, everyone_in=[kept, ch] if action == "add" else [kept])
+        clock_past(time.time())
+    register(d, everyone_in=[kept, ch])
+    parent = mock.post(ch, "parent", user=u)
+    mock.post(ch, "reply", user=u, thread_ts=parent)
+    asyncio.run(d.poll_once())
+    d.db.execute("UPDATE thread_watch SET hot_until=0")
+    follow("remove")
+    asyncio.run(d.poll_once())
+    mock.post(ch, "unfollowed", user=u)
+    clock_past(mock.post(ch, "unfollowed reply", user=u, thread_ts=parent))
+    follow("add")
+    mock.post(ch, "after", user=u)
+    mock.post(ch, "reply after", user=u, thread_ts=parent)
+    asyncio.run(d.poll_once())
+    assert queued(d) == ["parent", "reply", "after", "reply after"]
+
+
+def test_registering_again_keeps_the_place_and_an_inactive_agents_catch_up(slack):
+    d, mock = slack
+    u, ch = mock.add_user("u"), mock.add_channel("c")
+    register(d, everyone_in=[ch])
+    asyncio.run(d.poll_once())
+    mock.post(ch, "one", user=u)
+    register(d, everyone_in=[ch])   # what an agent does at every start
+    asyncio.run(d.poll_once())
+    d.db.execute("UPDATE agents SET status='inactive'")
+    asyncio.run(d.poll_once())
+    clock_past(mock.post(ch, "two", user=u))
+    register(d, "b", everyone_in=[ch])
+    register(d, everyone_in=[ch])
+    asyncio.run(d.poll_once())
+    assert queued(d) == ["one", "two"]
+
+
+def test_registering_works_while_another_agents_user_group_cannot_be_read(slack):
+    d, mock = slack
+    group = mock.add_usergroup("team", [mock.add_user("u")])
+    register(d, usergroups=[group])
+    d.last_usergroups.clear()
+    mock.errors["usergroups.list"] = "internal_error"
+    register(d, "b", dms="all")
+    assert d.q1("SELECT 1 FROM agents WHERE name='b'")
+
+
 def test_an_agent_registered_while_locked_misses_nothing_when_another_one_follows(slack):
     d, mock = slack
     u, ch = mock.add_user("u"), mock.add_channel("c")
