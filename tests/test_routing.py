@@ -158,7 +158,7 @@ def test_burst_larger_than_a_page_is_paginated(env, alice):
     try:
         for i in range(8):
             env.mock.post(ch, f"burst {i}", user=alice)
-        until(lambda: env.items(name) and len(env.items(name)[0]["messages"]) == 8, what="8 messages")
+        env.wait_delivered(name, 8, 30)
     finally:
         env.mock.max_page = None
     assert texts(env.items(name)[0]) == [f"burst {i}" for i in range(8)]
@@ -356,7 +356,7 @@ def test_a_long_thread_burst_and_a_long_channel_backlog_lose_nothing(make_env):
             env.mock.post(thread_ch, f"reply {i}", user=u, thread_ts=parent)
         for i in range(30):
             env.mock.post(busy, f"message {i}", user=u)
-    until(lambda: env.db().execute("SELECT count(*) n FROM deliveries").fetchone()["n"] == 51, 45, "every message")
+    env.wait_delivered(name, 51)
 
 
 def test_context_of_a_long_thread_is_its_latest_messages(env, alice):
@@ -367,7 +367,7 @@ def test_context_of_a_long_thread_is_its_latest_messages(env, alice):
     parent = env.mock.post(ch, "parent", user=alice)
     for i in range(60):
         env.mock.post(ch, f"r{i}", user=alice, thread_ts=parent)
-    until(lambda: sum(len(i["messages"]) for i in env.items(name)) == 61, 45, "the thread")
+    env.wait_delivered(name, 61)
     env.call("ack", name=name, seqs=[i["seq"] for i in env.items(name)])
     ts = env.mock.post(ch, "newest", user=alice, thread_ts=parent)
     env.wait_stored(ch, ts)

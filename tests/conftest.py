@@ -37,7 +37,8 @@ def clock_past(ts):
         time.sleep(0.001)
 
 
-def until(fn, timeout=30, what="condition", step=0.1):
+def until(fn, timeout=30, what="condition", step=0.1, explain=None):
+    """`explain`: called at the timeout; what it returns is added to the failure."""
     end = time.time() + timeout
     last = None
     while time.time() < end:
@@ -48,7 +49,8 @@ def until(fn, timeout=30, what="condition", step=0.1):
         except Exception as e:   # noqa: BLE001 - the daemon may not be up yet
             last = e
         time.sleep(step)
-    raise AssertionError(f"timed out after {timeout}s waiting for {what}" + (f" ({last!r})" if last else ""))
+    raise AssertionError(f"timed out after {timeout}s waiting for {what}" + (f" ({last!r})" if last else "")
+                         + (f"\n{explain()}" if explain else ""))
 
 
 class Env:
@@ -162,6 +164,56 @@ class Env:
         t = time.time()
         until(lambda: self.mock.count("conversations.history", channel, since=t) >= 2, timeout,
               f"two polls of {channel}")
+
+    def wait_delivered(self, name, n, timeout=45):
+        """Wait until `n` messages were queued for an agent (in items of any state). A failure says
+        what became of each message, and whether the missing ones still come: late is not lost."""
+        def count():
+            return self.db().execute("SELECT count(*) FROM deliveries d JOIN agents a ON a.id=d.agent_id "
+                                     "WHERE a.name=?", (name,)).fetchone()[0]
+        until(lambda: count() >= n, timeout, f"{n} messages for {name}",
+              explain=lambda: self.explain(name, n, count))
+        assert count() == n
+
+    def explain(self, name, n, count, linger=60):
+        """Slack's messages against what the daemon stored and queued, and where it stands."""
+        out = [f"{count()} of {n} queued at {time.time():.3f}; daemon exit code {self.proc.poll()}"]
+        db = self.db()
+        agent = db.execute("SELECT * FROM agents WHERE name=?", (name,)).fetchone()
+        out.append(f"agent: {dict(agent)}")
+        with self.mock.lock:
+            messages = {c: [dict(m) for m in v["messages"]] for c, v in self.mock.channels.items()}
+            calls = [dict(c) for c in self.mock.calls]
+        stored = {(r["channel"], r["ts"]): r["fetched_at"] for r in db.execute("SELECT * FROM messages")}
+        queued = {(r["channel"], r["ts"]): r["item_seq"] for r in
+                  db.execute("SELECT * FROM deliveries WHERE agent_id=?", (agent["id"],))}
+        watched = {c["params"].get("channel") for c in calls if c["t"] >= agent["created_at"]} & set(messages)
+        for ch in sorted(watched):
+            new = [m for m in messages[ch] if m["ts"] > agent["floor_ts"]]
+            if not new:
+                continue
+            out.append(f"{ch}: conv {[dict(r) for r in db.execute('SELECT * FROM conv WHERE channel=?', (ch,))]}")
+            twice = {t for t in (m["ts"] for m in messages[ch]) if sum(m["ts"] == t for m in messages[ch]) > 1}
+            if twice:
+                out.append(f"  THE MOCK GAVE TWO MESSAGES THE SAME ts: {sorted(twice)}")
+            out += [f"  thread {dict(r)}" for r in db.execute("SELECT * FROM thread_watch WHERE channel=?", (ch,))]
+            for m in new:
+                key = (ch, m["ts"])
+                state = f"item {queued[key]}" if key in queued else "NOT QUEUED"
+                state += f", stored {stored[key]:.3f}" if key in stored else ", NOT STORED"
+                out.append(f"  {m['ts']} {m['text'][:30]!r} thread={m.get('thread_ts')}: {state}")
+            mine = [c for c in calls if c["params"].get("channel") == ch and c["t"] >= agent["created_at"]]
+            out.append(f"  {len(mine)} reads, the first and last ten:")
+            out += [f"    {c['t']:.3f} {c['method']} {c['params']}" for c in mine[:10] + mine[10:][-10:]]
+        out.append(f"all calls in the last 10 s: {sum(c['t'] > time.time() - 10 for c in calls)}")
+        out += [f"audit: {r['ts']:.3f} {r['kind']} {r['detail']}" for r in db.execute(
+            "SELECT * FROM audit WHERE kind NOT IN ('deliver','resolve') ORDER BY ts DESC LIMIT 15")]
+        t = time.time()
+        while time.time() < t + linger and count() < n:
+            time.sleep(0.1)
+        out.append(f"VERDICT: late, all there {time.time() - t:.1f} s after the timeout" if count() >= n else
+                   f"VERDICT: lost, {n - count()} still missing {linger} s after the timeout")
+        return "\n".join(out)
 
     def resolved(self):
         return [json.loads(r["detail"]) | {"agent": r["agent"]} for r in
