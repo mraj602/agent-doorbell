@@ -724,7 +724,7 @@ Optional. `config.yaml` in the state folder overrides defaults from
 `~/.local/state/doorbell` on Linux and macOS, `%LOCALAPPDATA%\doorbell` on Windows, or
 `$DOORBELL_HOME` if set. `doorbell config set <key> <value>` edits it safely (it checks the key
 and the value), `doorbell config get` shows every setting, and the running daemon picks up
-changes within seconds. Common keys:
+changes within seconds. Save `config.yaml` as UTF-8, also on Windows. Common keys:
 
 ```yaml
 agent_app_ids: ["A08SF47R6P4"]  # apps whose posts "as you" count as agent replies
