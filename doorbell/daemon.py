@@ -595,13 +595,15 @@ class Daemon:
     def merge_pending(self, seq):
         """A conversation or thread has one pending item: fold the others into the oldest (a
         re-queued item can meet a newer message that arrived while it wasn't pending). The item
-        that stays starts over (attempts 0). Returns the seqs that were folded into it."""
+        that stays starts over (attempts 0). Returns the seqs that were folded into it. Their
+        attempts say, for unseen(): 0 when a part of the merged item was never taken."""
         it = self.q1("SELECT agent_id, channel, thread_key FROM items WHERE seq=? AND state='pending'", seq)
         if not it:
             return []
-        rows = self.q("SELECT seq, last_ts FROM items WHERE agent_id=? AND channel=? AND thread_key=? "
+        rows = self.q("SELECT seq, last_ts, attempts FROM items WHERE agent_id=? AND channel=? AND thread_key=? "
                       "AND state='pending' ORDER BY seq", it["agent_id"], it["channel"], it["thread_key"])
         keep, others = rows[0]["seq"], rows[1:]
+        taken = min(r["attempts"] for r in rows)
         for r in others:
             now = time.time()
             for t in ("item_msgs", "deliveries"):
@@ -609,8 +611,8 @@ class Daemon:
             self.db.execute("UPDATE items SET last_ts=max(last_ts, ?), updated_at=? WHERE seq=?",
                             (r["last_ts"], now, keep))
             # Closed, not deleted: `ack` and the audit trail still know the number.
-            self.db.execute("UPDATE items SET state='done', outcome='merged', note=?, updated_at=? WHERE seq=?",
-                            (f"merged into {keep}", now, r["seq"]))
+            self.db.execute("UPDATE items SET state='done', outcome='merged', note=?, attempts=?, updated_at=? "
+                            "WHERE seq=?", (f"merged into {keep}", taken, now, r["seq"]))
             store.audit(self.db, "merged", seq=r["seq"], into=keep)
         if others:
             self.db.execute("UPDATE items SET attempts=0 WHERE seq=?", (keep,))
@@ -641,9 +643,28 @@ class Daemon:
             if it["thread_key"] != key and not (key != "main" and in_item):
                 continue
             if by_agent:
+                if self.unseen(it):
+                    continue
                 self.resolve(it["seq"], "replied", "observed: sent through an agent app")
             elif it["on_manual_reply"] == "defer" or it["state"] in ("held", "stuck"):   # waiting on the owner
                 self.resolve(it["seq"], "owner_replied", "observed: typed by owner")
+
+    def unseen(self, it):
+        """A pending item nobody has taken, queued while the agent had an older one of the same
+        conversation or thread: the agent's reply answers what it took, not this. The older one may
+        be claimed, held (`dispatch --ack-on-handoff`: the receiver has it), past its lease or
+        stuck (a slow agent may still answer), or closed after this one was sent: the reply hook and
+        `doorbell send` close it at once, often before the next read brings this one."""
+        if it["state"] != "pending" or it["attempts"]:
+            return False
+        if self.q1("SELECT 1 FROM items WHERE agent_id=? AND outcome='merged' AND note=? AND attempts=0",
+                   it["agent_id"], f"merged into {it['seq']}"):
+            return True   # requeued, with a message in it that nobody has taken
+        first = self.q1("SELECT min(ts) t FROM item_msgs WHERE item_seq=?", it["seq"])["t"] or it["last_ts"]
+        sent = min(it["created_at"], float(first) - 5)   # 5: Slack's clock and this one may differ a little
+        return bool(self.q1("SELECT 1 FROM items WHERE agent_id=? AND channel=? AND thread_key=? AND seq!=? "
+                            "AND attempts>0 AND (state!='done' OR updated_at>=? AND outcome!='merged')",
+                            it["agent_id"], it["channel"], it["thread_key"], it["seq"], sent))
 
     def hold(self, seq, note=None):
         """The receiver keeps an item for the owner: no lease, so it isn't delivered again or

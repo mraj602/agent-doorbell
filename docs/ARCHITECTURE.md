@@ -190,7 +190,7 @@ work unfinished. So most acks are produced by code:
 
 | Layer | Mechanism | Enforced by |
 |---|---|---|
-| 1. Observed ack | The poller sees a message from you after the item. Sent through an agent app (`agent_app_ids`, for example the Claude app `A08SF47R6P4`), the item resolves as `replied`; typed by you, it resolves as `owner_replied` (you took over). | doorbelld, for any agent |
+| 1. Observed ack | The poller sees a message from you after the item. Sent through an agent app (`agent_app_ids`, for example the Claude app `A08SF47R6P4`), the item resolves as `replied`; typed by you, it resolves as `owner_replied` (you took over). An agent's reply (also through the hook) leaves alone a message that arrived while the agent held an older item of that thread: it hasn't seen it. | doorbelld, for any agent |
 | 2. PostToolUse hook | After `slack_send_message`, `slack_send_message_draft`, `slack_schedule_message` or `slack_add_reaction`, the hook acks the matching items at once. | Claude Code |
 | 3. Stop hook | The agent can't end its turn while it holds claimed, unresolved items. | Claude Code |
 | 4. `wait` re-delivers first | With unresolved claimed items, `wait` returns at once instead of blocking. | doorbelld |
