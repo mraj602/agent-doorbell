@@ -13,4 +13,6 @@ def test_an_unknown_outcome_is_refused_and_the_item_stays_open(env, alice):
         env.call("ack", name=name, seqs=[seq], outcome="hold")
     assert [i["seq"] for i in env.items(name)] == [seq]
     assert env.call("ack", name=name, seqs=[seq], outcome="held")["held"] == [seq]
+    with pytest.raises(SystemExit, match="unknown outcome 'owner_replied'"):   # not for an agent to say
+        env.call("ack", name=name, seqs=[seq], outcome="owner_replied")
     assert env.call("ack", seqs=[seq], outcome="owner_replied")["acked"] == [seq]   # Doorbell's own word
