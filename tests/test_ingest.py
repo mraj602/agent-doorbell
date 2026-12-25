@@ -5,7 +5,7 @@ import time
 import pytest
 
 from conftest import clock_past
-from doorbell import config, server
+from doorbell import config, detect, server
 from doorbell.daemon import Daemon
 from doorbell.slackapi import RateLimited, SlackError
 from mock_slack import REQUIRED_SCOPES, MockSlack
@@ -170,6 +170,49 @@ def test_a_message_sent_while_the_first_read_is_under_way_is_delivered(slack, mo
     for _ in range(2):
         asyncio.run(d.poll_once())
     assert queued(d) == ["meanwhile"]
+
+
+def test_a_stop_between_a_sweep_and_its_reads_loses_nothing(slack, monkeypatch):
+    d, mock = slack
+    mock.scopes = REQUIRED_SCOPES + ["search:read"]
+    d.cfg.update(detect="search", sweep_overlap=0.05, hot_for=0.05)
+    u, ch, api = mock.add_user("u"), mock.add_channel("c"), d.api
+    register(d, everyone_in=[ch])
+    asyncio.run(d.poll_once())
+    mock.post(ch, "found, not read", user=u)
+    time.sleep(0.1)
+
+    async def cut_off(identity, method, **p):
+        if method == "conversations.history":
+            raise RateLimited(1)
+        return await api(identity, method, **p)
+    monkeypatch.setattr(d, "api", cut_off)
+    d.next_sweep.clear()
+    with pytest.raises(RateLimited):
+        asyncio.run(d.poll_once())
+    time.sleep(0.2)   # not running for longer than a sweep looks back
+    again = Daemon()
+    again.cfg.update(d.cfg)
+    asyncio.run(again.poll_once())
+    assert queued(again) == ["found, not read"]
+
+
+def test_a_thread_catch_up_is_done_however_long_the_conversations_take(slack):
+    d, mock = slack
+    mock.scopes = REQUIRED_SCOPES + ["search:read"]
+    d.cfg.update(detect="search", history_page=1)
+    u, ch = mock.add_user("u"), mock.add_channel("c")
+    register(d, channels=[ch])
+    asyncio.run(d.poll_once())
+    parent = mock.post(ch, "my question", user=mock.me)
+    mock.post(ch, "later message", user=u)
+    d.next_sweep.clear()
+    asyncio.run(d.poll_once())
+    mock.post(ch, "answer", user=u, thread_ts=parent)
+    detect.read_all_from_cursors(d, mock.me, "test")
+    d.db.execute("UPDATE thread_watch SET hot_until=?", (time.time() - 1,))   # the conversations took that long
+    asyncio.run(d.poll_once())
+    assert queued(d) == ["answer"]
 
 
 @pytest.mark.parametrize("how", ["sub", "register"])
