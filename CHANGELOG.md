@@ -11,6 +11,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - An agent's reply no longer closes a message that arrived while it was still answering the one
   before it in the same conversation or thread. That one stays queued. Your own reply still closes
   both.
+- An agent that stayed inactive for `purge_after` (7 days) is no longer purged while it has `held`
+  or `stuck` items. The owner is told once; the agent is purged after they are closed. Its send
+  grant still ends after `purge_after`.
+- Re-queuing a held or stuck item whose conversation or thread got a newer message no longer leaves
+  two pending items: the newer one is merged into the re-queued one (outcome `merged`).
 
 ## [0.5.0] - 2026-12-22
 

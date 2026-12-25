@@ -592,6 +592,30 @@ class Daemon:
         store.audit(self.db, "deliver", a["name"], seq=seq, channel=ch, ts=m["ts"])
         self.wake(a["id"])
 
+    def merge_pending(self, seq):
+        """A conversation or thread has one pending item: fold the others into the oldest (a
+        re-queued item can meet a newer message that arrived while it wasn't pending). The item
+        that stays starts over (attempts 0). Returns the seqs that were folded into it."""
+        it = self.q1("SELECT agent_id, channel, thread_key FROM items WHERE seq=? AND state='pending'", seq)
+        if not it:
+            return []
+        rows = self.q("SELECT seq, last_ts FROM items WHERE agent_id=? AND channel=? AND thread_key=? "
+                      "AND state='pending' ORDER BY seq", it["agent_id"], it["channel"], it["thread_key"])
+        keep, others = rows[0]["seq"], rows[1:]
+        for r in others:
+            now = time.time()
+            for t in ("item_msgs", "deliveries"):
+                self.db.execute(f"UPDATE {t} SET item_seq=? WHERE item_seq=?", (keep, r["seq"]))
+            self.db.execute("UPDATE items SET last_ts=max(last_ts, ?), updated_at=? WHERE seq=?",
+                            (r["last_ts"], now, keep))
+            # Closed, not deleted: `ack` and the audit trail still know the number.
+            self.db.execute("UPDATE items SET state='done', outcome='merged', note=?, updated_at=? WHERE seq=?",
+                            (f"merged into {keep}", now, r["seq"]))
+            store.audit(self.db, "merged", seq=r["seq"], into=keep)
+        if others:
+            self.db.execute("UPDATE items SET attempts=0 WHERE seq=?", (keep,))
+        return [r["seq"] for r in others]
+
     def sent_by_doorbell(self, identity, ch, m):
         return bool(self.q1("SELECT 1 FROM sent WHERE identity=? AND channel=? AND ts=?", identity, ch, m["ts"]))
 
@@ -729,13 +753,34 @@ class Daemon:
                         self.db.execute("UPDATE agents SET last_alert=? WHERE id=?", (now, a["id"]))
                         self.notify_desktop(f"agent {a['name']} isn't consuming; backlog waiting")
             elif a["status"] == "inactive" and now - (a["inactive_since"] or now) > cfg["purge_after"]:
-                self.delete_agent(a["id"])
-                store.audit(self.db, "purged", a["name"])
+                self.purge(a)
         cutoff = now - cfg["message_retention"]
         self.db.execute("DELETE FROM messages WHERE fetched_at < ? AND NOT EXISTS (SELECT 1 FROM item_msgs im "
                         "JOIN items i ON i.seq=im.item_seq WHERE im.ts=messages.ts AND i.state!='done')", (cutoff,))
         self.db.execute("DELETE FROM api_calls WHERE ts < ?", (now - 86400,))
         self.db.execute("DELETE FROM thread_watch WHERE expires < ?", (now,))
+
+    def purge(self, a):
+        """Drop an agent that stayed inactive, unless it has held or stuck items: those wait for
+        the owner, who is told once. The agent goes on the first tick after they are closed."""
+        seqs = [r["seq"] for r in self.q("SELECT seq FROM items WHERE agent_id=? AND state IN ('held','stuck') "
+                                         "ORDER BY seq", a["id"])]
+        if not seqs:
+            self.delete_agent(a["id"])
+            store.audit(self.db, "purged", a["name"])
+            return
+        if self.q1("SELECT 1 FROM audit WHERE kind='purge_deferred' AND agent=? AND ts>=?",
+                   a["name"], a["inactive_since"]):
+            return
+        # Kept for the owner's sake only: its permission to send ends now, as it did with the purge.
+        self.db.execute("DELETE FROM grants WHERE agent=?", (a["name"],))
+        self.db.execute("DELETE FROM send_requests WHERE agent=?", (a["name"],))
+        store.audit(self.db, "purge_deferred", a["name"], seqs=seqs)
+        msg = (f"{a['name']}: inactive, but kept because item(s) {', '.join(map(str, seqs))} are held or stuck. "
+               f"Close them (doorbell ack <seq> --name {a['name']}) or drop the agent "
+               f"(doorbell deregister --name {a['name']})")
+        print(f"doorbelld: {msg}", file=sys.stderr, flush=True)
+        self.notify_desktop(msg)
 
     def delete_agent(self, agent_id):
         for t in ("deliveries", "items"):
