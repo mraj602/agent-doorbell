@@ -152,7 +152,7 @@ Or let Doorbell hold the send policy: give the agent only `Bash(doorbell *)`; it
 | For | Commands |
 |---|---|
 | Setup | `login`, `logout`, `service install` / `uninstall`, `init-agent`, `identity add` (hand-made token), `socket` (Socket Mode), `config` |
-| Checking | `status`, `doctor`, `log`, `stuck` (list unresolved items), `requeue` (deliver them again) |
+| Checking | `status`, `digest` (what came in and what still waits for you), `doctor`, `log`, `stuck` (list unresolved items), `requeue` (deliver them again) |
 | Agents | `register`, `deregister`, `sub`, `wait`, `inbox --claim`, `ack`, `dispatch` (headless runner, optional `--handoff`) |
 | Agents replying through Doorbell | `draft`, `send`, `react`, `request-send`, `drafts` |
 | Owner, in a terminal | `review` (approve, edit or reject drafts; or `approve` / `reject` one), `grant`, `revoke`, `unlock`, `lock`, `passwd`, `sender` |
@@ -207,6 +207,7 @@ The full comparison of about 20 tools, use cases and sources is in
 - [Slack app setup for a workspace](docs/ORG-SETUP.md): for admins; the app, PKCE, scope accumulation, sharing the Client ID
 - [Compared with other tools](docs/COMPARISON.md): when to use it and when not, use cases
 - [Architecture](docs/ARCHITECTURE.md): design, queue and acks, security model
+- [The digest](docs/design/digest.md): what `doorbell digest` lists and what it can't see
 - [How it finds new messages](docs/design/detection.md): Socket Mode, search, history; Slack's limits, measurements, choosing a setup
 - [Running agents for days](docs/RUNNING.md): live sessions vs headless dispatch, Claude Code limits
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

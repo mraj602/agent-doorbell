@@ -566,6 +566,7 @@ watcher recognises those replies as the agent's, not yours.
 | Command | What it does |
 |---|---|
 | `doorbell status` | DORMANT or POLLING, how messages are found (`detection`), agents and their states, poll set, API usage, stuck items |
+| `doorbell digest` (`--since 7d`, `--text`, `--json`) | What came in, per agent and conversation: waiting for you, held, stuck, answered, ignored, with links ([details](design/digest.md)) |
 | `doorbell log --since 3600` | Audit trail for the last hour: deliveries, resolutions, subscription changes |
 | `doorbell inbox` | What's queued for the agent in this folder |
 | `doorbell sub add users @someone --why "..."` | Listen to someone else too (the agent can do this as well; you get a notification) |

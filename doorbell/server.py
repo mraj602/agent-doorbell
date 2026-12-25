@@ -7,7 +7,7 @@ import json
 import os
 import time
 
-from . import sending, store
+from . import digest, sending, store
 from .slackapi import Slack, read_creds, read_token
 
 SUB_KEYS = {"dms", "group_dms", "channels", "everyone_in", "users", "usergroups",
@@ -535,6 +535,11 @@ async def op_stuck(d, req):
     return {"items": items}
 
 
+async def op_digest(d, req):
+    """See docs/design/digest.md. Reads the database only."""
+    return digest.collect(d, float(req["since"]), bool(req.get("text")))
+
+
 async def op_retry(d, req):
     """Put stuck items (or, named by seq, held ones) back in the queue with their attempts reset."""
     if req.get("all"):
@@ -555,5 +560,5 @@ async def op_retry(d, req):
 
 OPS = {"identity_add": op_identity_add, "register": op_register, "deregister": op_deregister,
        "sub": op_sub, "inbox": op_inbox, "ack": op_ack, "unresolved": op_unresolved,
-       "status": op_status, "doctor": op_doctor, "log": op_log, "retry": op_retry, "stuck": op_stuck, "release": op_release, "handoff_report": op_handoff_report, "socket": op_socket,
+       "status": op_status, "digest": op_digest, "doctor": op_doctor, "log": op_log, "retry": op_retry, "stuck": op_stuck, "release": op_release, "handoff_report": op_handoff_report, "socket": op_socket,
        **sending.OPS}
