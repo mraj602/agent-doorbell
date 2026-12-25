@@ -63,7 +63,7 @@ class MockSlack:
         self.ws_num_connections = None   # override the count reported in "hello"
         self._ws_server = None
         self._n = 0
-        self._last_ts = 0.0
+        self._last_us = 0        # the last ts, in microseconds
         self._server = None
 
     # ---------- lifecycle ----------
@@ -175,8 +175,11 @@ class MockSlack:
         return gid
 
     def _next_ts(self):
-        self._last_ts = max(time.time(), self._last_ts + 0.000001)
-        return f"{self._last_ts:.6f}"
+        """A new ts, never the same twice (Slack's identify a message). Counted in whole microseconds:
+        a float this size can't hold a step of 0.000001, so two posts in a row could get the same one."""
+        with self.lock:
+            self._last_us = max(round(time.time() * 1e6), self._last_us + 1)
+            return f"{self._last_us // 10**6}.{self._last_us % 10**6:06d}"
 
     def post(self, channel, text, user=None, thread_ts=None, app_id=None, bot_id=None, subtype=None, **extra):
         """Add a message. user=None + bot_id=... posts as a bot. Post as yourself with user=mock.me
