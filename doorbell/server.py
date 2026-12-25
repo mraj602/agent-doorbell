@@ -315,7 +315,8 @@ OUTCOMES = ("replied", "drafted", "reacted", "ignored", "escalated", "handled", 
 
 async def op_ack(d, req):
     outcome = req.get("outcome") or "handled"
-    if outcome not in OUTCOMES:   # any other word would close the item for good, "hold" included
+    # owner_replied is what Doorbell itself records for an answer the owner typed in Slack
+    if outcome not in OUTCOMES + ("owner_replied",):   # any other word would close the item for good, "hold" included
         raise ValueError(f"unknown outcome {outcome!r}; use {' | '.join(OUTCOMES)}")
     note = req.get("note")
     seqs = set(req.get("seqs") or [])
