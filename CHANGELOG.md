@@ -23,6 +23,9 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   still within the conversation's latest page). It is not delivered again. `doorbell review` says so
   when a message was edited after the draft that answers it. Deleted messages are still shown as they
   were.
+- A new conversation that appeared while Doorbell could not list conversations (a Slack outage, or
+  the daemon being down for more than a few minutes) is now read from the last good listing, so its
+  first messages are not skipped.
 
 ## [0.5.0] - 2026-12-22
 
