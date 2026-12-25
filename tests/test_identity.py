@@ -19,6 +19,16 @@ def test_identity_add_good_token(make_env):
     assert [(i["user_id"], i["status"]) for i in st["identities"]] == [(e.me, "ok")]
 
 
+def test_identity_add_takes_a_token_file_relative_to_the_callers_folder(make_env, tmp_path):
+    e = make_env()
+    here = tmp_path / "somewhere else"
+    here.mkdir()
+    e.token_file.rename(here / "my-token")
+    e.cli("identity", "add", "--token-file", "my-token", cwd=here)
+    [i] = e.call("status")["identities"]
+    assert os.path.samefile(i["token_file"], here / "my-token") and os.path.isabs(i["token_file"])
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="posix permissions")
 @pytest.mark.parametrize("mode", [0o640, 0o604, 0o644])
 def test_identity_add_rejects_group_or_other_readable_token(make_env, mode):
