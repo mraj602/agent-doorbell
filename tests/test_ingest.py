@@ -285,3 +285,57 @@ def test_an_agent_registered_while_locked_misses_nothing_when_another_one_follow
     register(d, "b", everyone_in=[ch])
     asyncio.run(d.poll_once())
     assert queued(d) == ["for a"]
+
+
+def test_a_reply_sent_between_the_window_and_the_backlog_read_is_delivered(slack, monkeypatch):
+    d, mock = slack
+    u, ch, api, sent = mock.add_user("u"), mock.add_channel("c"), d.api, []
+    d.cfg["history_page"] = 2
+    register(d, everyone_in=[ch])
+    asyncio.run(d.poll_once())
+    parent = [mock.post(ch, f"m{i}", user=u) for i in range(4)][-1]
+
+    async def busy(identity, method, **p):
+        if method == "conversations.history" and p.get("oldest") and not sent:   # the backlog read
+            sent.append(clock_past(mock.post(ch, "reply", user=u, thread_ts=parent)))
+            mock.post(ch, "next", user=u)
+        return await api(identity, method, **p)
+    monkeypatch.setattr(d, "api", busy)
+    for _ in range(3):
+        asyncio.run(d.poll_once())
+    assert sent and queued(d) == ["m0", "m1", "m2", "m3", "reply", "next"]
+
+
+def test_a_reply_missed_by_a_short_window_is_delivered_when_its_thread_shows_again(slack):
+    d, mock = slack
+    u, ch = mock.add_user("u"), mock.add_channel("c")
+    register(d, channels=[ch], users=[u])
+    asyncio.run(d.poll_once())
+    parent = mock.post(ch, "my question", user=mock.me)
+    asyncio.run(d.poll_once())
+    d.db.execute("UPDATE thread_watch SET next_poll=?", (time.time() + 3600,))   # its own turn is far off
+    mock.post(ch, "answer", user=u, thread_ts=parent)
+    mock.post(ch, "next", user=u)
+    mock.max_page = 1   # Slack may return fewer messages than asked for
+    asyncio.run(d.poll_once())
+    mock.max_page = None
+    asyncio.run(d.poll_once())
+    assert queued(d) == ["answer", "next"]
+
+
+def test_joining_an_older_thread_does_not_deliver_its_earlier_replies(slack):
+    """Socket Mode tells of the owner's reply before the thread was ever read."""
+    d, mock = slack
+    u, first, later = mock.add_user("u"), mock.add_channel("c1"), mock.add_channel("c2")
+    register(d, channels=[first])
+    asyncio.run(d.poll_once())
+    parent = mock.post(later, "parent", user=u)
+    clock_past(mock.post(later, "reply before", user=u, thread_ts=parent))
+    asyncio.run(server.op_sub(d, {"name": "a", "action": "add", "key": "channels", "values": [later]}))
+    clock_past(time.time())
+    d.chans[mock.me].add(later)
+    mine = mock.post(later, "my reply", user=mock.me, thread_ts=parent)
+    asyncio.run(d.on_event(mock.me, {"channel": later, "ts": mine, "thread_ts": parent, "user": mock.me, "text": "my reply"}))
+    mock.post(later, "reply after", user=u, thread_ts=parent)
+    asyncio.run(d.poll_conv(mock.me, later))
+    assert queued(d) == ["reply after"]
