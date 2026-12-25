@@ -6,6 +6,14 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `doorbell review` [e]dit starts the editor on Windows when `EDITOR` holds a quoted path, a path
+  with spaces, or a command such as `code --wait` that is a `.cmd` file. It crashed before.
+- Editing a draft in `doorbell review` keeps every character. The draft went to the editor in the
+  system code page, so on Windows an emoji or non-Latin letter crashed the command, and text the
+  editor saved as UTF-8 could be sent garbled.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
