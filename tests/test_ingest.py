@@ -321,3 +321,21 @@ def test_a_reply_missed_by_a_short_window_is_delivered_when_its_thread_shows_aga
     mock.max_page = None
     asyncio.run(d.poll_once())
     assert queued(d) == ["answer", "next"]
+
+
+def test_joining_an_older_thread_does_not_deliver_its_earlier_replies(slack):
+    """Socket Mode tells of the owner's reply before the thread was ever read."""
+    d, mock = slack
+    u, first, later = mock.add_user("u"), mock.add_channel("c1"), mock.add_channel("c2")
+    register(d, channels=[first])
+    asyncio.run(d.poll_once())
+    parent = mock.post(later, "parent", user=u)
+    clock_past(mock.post(later, "reply before", user=u, thread_ts=parent))
+    asyncio.run(server.op_sub(d, {"name": "a", "action": "add", "key": "channels", "values": [later]}))
+    clock_past(time.time())
+    d.chans[mock.me].add(later)
+    mine = mock.post(later, "my reply", user=mock.me, thread_ts=parent)
+    asyncio.run(d.on_event(mock.me, {"channel": later, "ts": mine, "thread_ts": parent, "user": mock.me, "text": "my reply"}))
+    mock.post(later, "reply after", user=u, thread_ts=parent)
+    asyncio.run(d.poll_conv(mock.me, later))
+    assert queued(d) == ["reply after"]

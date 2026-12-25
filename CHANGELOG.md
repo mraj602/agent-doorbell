@@ -33,6 +33,10 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - A channel followed again after a while is read from that moment, also when the agent's whole subscription
   was registered again, and also in its older threads. Messages sent while nobody followed it are not
   delivered, and a search sweep no longer brings the last 5 minutes from before it was followed.
+- A thread reply sent while Doorbell was reading a conversation's backlog (more new messages than one
+  page) is no longer lost when another message follows it at once.
+- A reply in a thread you posted in is no longer skipped when the thread was missing from one read of its
+  conversation (Slack returned a short page) and a newer message was read meanwhile.
 
 ## [0.5.0] - 2026-12-22
 
