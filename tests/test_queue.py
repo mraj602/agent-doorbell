@@ -529,3 +529,37 @@ def test_a_requeued_item_of_a_kept_agent_is_not_purged(monkeypatch, tmp_path):
     d.db.execute("UPDATE agents SET inactive_since=?", (time.time() - 8 * 86400,))   # nobody came for it
     d.lifecycle()
     assert not d.q1("SELECT 1 FROM agents")
+
+
+@pytest.fixture
+def box(monkeypatch, tmp_path):
+    """A daemon in this process with one agent and one DM; messages are handed to it by hand."""
+    import asyncio
+    from types import SimpleNamespace
+    from doorbell import config, server
+    from doorbell.daemon import Daemon
+    for k, f in (("HOME", ""), ("DB", "doorbell.db"), ("CONFIG_FILE", "config.yaml")):
+        monkeypatch.setattr(config, k, tmp_path / f)
+    (tmp_path / "config.yaml").write_text("notify: false\n")
+    d, me, now = Daemon(), "U012ABCDEF", time.time()
+    d.db.execute("INSERT INTO conv(identity, channel, kind, other_user, cursor) VALUES(?, 'D1', 'im', 'U2', '0')", (me,))
+    d.db.execute("INSERT INTO agents(id, name, identity, status, sub_json, on_manual_reply, floor_ts, last_seen, "
+                 "idle_ttl) VALUES(1, 'a', ?, 'detached', '{\"dms\": \"all\"}', 'defer', '0', ?, 1e6)", (me, now))
+
+    def message(at, text, **kw):
+        asyncio.run(d.ingest(me, "D1", {"ts": f"{now - 60 + at:.6f}", "text": text, "user": "U2", **kw}))
+    return SimpleNamespace(
+        d=d, message=message, reply=lambda at: message(at, "answer", user=me, app_id="A08SF47R6P4"),
+        op=lambda op, **kw: asyncio.run(server.OPS[op](d, kw)),
+        claim=lambda: d.db.execute("UPDATE items SET state='claimed', attempts=attempts+1 WHERE state='pending'"),
+        set=lambda seq, state: d.db.execute("UPDATE items SET state=? WHERE seq=?", (state, seq)),
+        state=lambda seq: d.q1("SELECT state FROM items WHERE seq=?", seq)["state"])
+
+
+def test_a_reply_the_hook_acked_leaves_a_message_read_only_now_queued(box):
+    box.message(0, "first")
+    box.claim()
+    box.op("ack", name="a", by="thread", channel="D1", outcome="replied")   # the hook, before the next read
+    box.message(58, "also cancel the release")
+    box.reply(59)
+    assert box.state(1) == "done" and box.state(2) == "pending"

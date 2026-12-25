@@ -651,12 +651,15 @@ class Daemon:
         """A pending item nobody has taken, queued while the agent had an older one of the same
         conversation or thread: the agent's reply answers what it took, not this. The older one may
         be claimed, held (`dispatch --ack-on-handoff`: the receiver has it), past its lease or
-        stuck (a slow agent may still answer), or closed after this one came."""
+        stuck (a slow agent may still answer), or closed after this one was sent: the reply hook and
+        `doorbell send` close it at once, often before the next read brings this one."""
         if it["state"] != "pending" or it["attempts"]:
             return False
+        first = self.q1("SELECT min(ts) t FROM item_msgs WHERE item_seq=?", it["seq"])["t"] or it["last_ts"]
+        sent = min(it["created_at"], float(first) - 5)   # 5: Slack's clock and this one may differ a little
         return bool(self.q1("SELECT 1 FROM items WHERE agent_id=? AND channel=? AND thread_key=? AND seq!=? "
                             "AND attempts>0 AND (state!='done' OR updated_at>=?)",
-                            it["agent_id"], it["channel"], it["thread_key"], it["seq"], it["created_at"]))
+                            it["agent_id"], it["channel"], it["thread_key"], it["seq"], sent))
 
     def hold(self, seq, note=None):
         """The receiver keeps an item for the owner: no lease, so it isn't delivered again or
