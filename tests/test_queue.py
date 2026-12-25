@@ -563,3 +563,31 @@ def test_a_reply_the_hook_acked_leaves_a_message_read_only_now_queued(box):
     box.message(58, "also cancel the release")
     box.reply(59)
     assert box.state(1) == "done" and box.state(2) == "pending"
+
+
+def test_a_late_reply_leaves_a_requeued_item_with_an_unseen_message_queued(box):
+    box.message(0, "first")
+    box.claim()
+    box.set(1, "stuck")
+    box.message(10, "never seen")
+    assert box.op("retry", seqs=[1])["merged"] == [2]
+    box.reply(20)   # the slow agent answers "first" after all
+    assert box.state(1) == "pending"
+    # Taken, stuck and requeued once more: now everything in it was seen.
+    box.claim()
+    box.set(1, "stuck")
+    box.op("retry", seqs=[1])
+    box.reply(30)
+    assert box.state(1) == "done"
+
+
+def test_a_reply_closes_a_requeued_item_whose_messages_were_all_seen(box):
+    box.message(0, "first")
+    box.claim()
+    box.set(1, "stuck")
+    box.message(10, "second")
+    box.claim()
+    box.set(2, "pending")   # its lease ran out
+    assert box.op("retry", seqs=[1])["merged"] == [2]
+    box.reply(20)
+    assert box.state(1) == "done"   # else the agent answers both again

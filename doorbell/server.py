@@ -545,12 +545,16 @@ async def op_retry(d, req):
                    % ",".join("?" * len(seqs)), *seqs)
     merged = []
     for r in rows:
-        d.db.execute("UPDATE items SET state='pending', attempts=0, lease_until=NULL, updated_at=? "
+        # What was merged into it before has been taken with it since.
+        d.db.execute("UPDATE items SET attempts=1 WHERE agent_id=? AND outcome='merged' AND note=? AND "
+                     "(SELECT attempts FROM items WHERE seq=?)>0", (r["agent_id"], f"merged into {r['seq']}", r["seq"]))
+        d.db.execute("UPDATE items SET state='pending', lease_until=NULL, updated_at=? "
                      "WHERE seq=? AND state!='done'", (time.time(), r["seq"]))
         # A kept agent (held or stuck items, long inactive) would be purged on the next tick, item included.
         d.db.execute("UPDATE agents SET inactive_since=? WHERE id=? AND status='inactive'", (time.time(), r["agent_id"]))
         store.audit(d.db, "requeue", seq=r["seq"])
         merged += d.merge_pending(r["seq"])
+        d.db.execute("UPDATE items SET attempts=0 WHERE seq=? AND state='pending'", (r["seq"],))
         d.wake(r["agent_id"])
     return {"requeued": len(rows), **({"merged": merged} if merged else {})}
 
