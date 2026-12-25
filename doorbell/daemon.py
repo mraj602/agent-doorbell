@@ -86,7 +86,12 @@ class Daemon:
         elif shutil.which("notify-send"):
             cmd = ["notify-send", "doorbell", msg]
         elif shutil.which("osascript"):
-            cmd = ["osascript", "-e", f"display notification {json.dumps(msg)} with title \"doorbell\""]
+            # The message is an argument, never part of the script: it can hold an agent's words, and
+            # JSON's \uXXXX escapes are a syntax error in AppleScript. One starting with "-" would be
+            # read as an option.
+            cmd = ["osascript", "-e", "on run argv",
+                   "-e", 'display notification (item 1 of argv) with title "doorbell"',
+                   "-e", "end run", " " + msg if msg.startswith("-") else msg]
         elif os.name == "nt":
             ps = ("[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]"
                   " > $null; $x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(1);"
