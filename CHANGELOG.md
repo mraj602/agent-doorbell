@@ -23,6 +23,16 @@ All notable changes to Agent Doorbell are recorded here. The format follows
   still within the conversation's latest page). It is not delivered again. `doorbell review` says so
   when a message was edited after the draft that answers it. Deleted messages are still shown as they
   were.
+- A new conversation that appeared while Doorbell could not list conversations (a Slack outage, or
+  the daemon being down for more than a few minutes) is now read from the last good listing, so its
+  first messages are not skipped.
+- Messages sent after an agent was registered, or a channel was added to its subscription, but before
+  Doorbell read that conversation for the first time are now delivered. Before, the first read
+  started from the newest message it found and skipped them. That took a second or two on a short
+  watch list, minutes on a long one.
+- A channel followed again after a while is read from that moment, also when the agent's whole subscription
+  was registered again, and also in its older threads. Messages sent while nobody followed it are not
+  delivered, and a search sweep no longer brings the last 5 minutes from before it was followed.
 
 ## [0.5.0] - 2026-12-22
 

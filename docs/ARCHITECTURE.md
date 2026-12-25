@@ -136,6 +136,10 @@ The full design, with Slack's limits, measurements and the numbers behind each c
 - **Cadence:** a conversation or thread with something new is **hot** and is read every 30s until
   nothing new has arrived for 2 minutes. Idle conversations are read every 2 minutes in history
   mode (longer when the watch list exceeds the share), and not at all in search and socket mode.
+- **First read:** a conversation nobody followed before is read from the moment the agent was
+  registered (or the subscription changed), however long the first read takes to come. Nothing
+  from before that is delivered. When someone joins a followed user group, their DM is read from
+  the moment Doorbell sees it.
 - **New messages:** `conversations.history` from the conversation's cursor. **Thread replies:**
   a parent's `latest_reply` moving past its watermark triggers `conversations.replies`. Threads
   you posted in are followed for 3 days even after they scroll out of the history window (the

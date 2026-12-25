@@ -57,6 +57,8 @@ class Daemon:
         self.last_usergroups = {}
         self.last_userlist = {}
         self.polling = set()       # (identity, channel) currently in the poll set
+        self.followed_at = {}      # (identity, channel) -> ts it was followed from, for sweeps (they look back)
+        self.first_listing = set()   # identities listed for the first time, not polled since
         self.started = time.time()
         self.api_total = 0
         self.thread_slot = {}      # identity -> when the next rotating (older) thread may be read
@@ -344,8 +346,10 @@ class Daemon:
     # ---------- conversation list + poll set ----------
     async def refresh_convlist(self, identity):
         first = not self.q1("SELECT 1 FROM conv WHERE identity=? LIMIT 1", identity)
-        previous = self.last_convlist.get(identity)
-        self.last_convlist[identity] = time.time()
+        # The last listing that worked, kept across restarts (last_convlist only throttles attempts).
+        row = self.q1("SELECT at FROM convlist WHERE identity=?", identity)
+        previous = row["at"] if row else None
+        started = self.last_convlist[identity] = time.time()
         chans = []
         cursor = None
         while True:
@@ -356,7 +360,7 @@ class Daemon:
             if not cursor:
                 break
         # A conversation that appears after the first load is new: read it from before the
-        # previous refresh (when it wasn't listed yet), so its first messages aren't skipped even
+        # previous successful refresh (when it wasn't listed yet), so its first messages aren't skipped even
         # when this refresh ran late.
         since = time.time() - 2 * self.cfg["convlist_every"]
         if previous:
@@ -369,6 +373,9 @@ class Daemon:
                 "INSERT INTO conv(identity, channel, kind, other_user, name, cursor) VALUES(?,?,?,?,?,?) "
                 "ON CONFLICT(identity, channel) DO UPDATE SET name=excluded.name",
                 (identity, c["id"], kind, c.get("user"), c.get("name"), new_cursor))
+        if first:
+            self.first_listing.add(identity)
+        self.db.execute("INSERT OR REPLACE INTO convlist VALUES(?,?)", (identity, started))
 
     async def poll_set(self, identity, agents):
         convs = {r["channel"]: r for r in self.q("SELECT * FROM conv WHERE identity=?", identity)}
@@ -383,6 +390,18 @@ class Daemon:
                     out.add(ch)
             out |= {ch for ch in v["channels"] | v["everyone_in"] | v["self_channels"] if ch in convs}
         return out
+
+    def follow_from_now(self, identity, chans):
+        """Conversations no agent followed until now: nothing sent there before is delivered."""
+        now = store.ts_now()
+        for ch in chans:
+            self.followed_at[(identity, ch)] = now
+            self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=?", (now, identity, ch))
+            if self.modes.get(identity, (None,))[0] == "history":
+                # Threads from when it was followed before. In search and socket mode, and while a thread
+                # is hot, threads I'm in are read in conversations nobody follows too: leave those.
+                self.db.execute("UPDATE thread_watch SET watermark=max(coalesce(watermark,''), ?) WHERE identity=? "
+                                "AND channel=? AND coalesce(hot_until,0)<=?", (now, identity, ch, time.time()))
 
     # ---------- polling ----------
     def cadence(self, hot_until, identity=None):
@@ -430,18 +449,7 @@ class Daemon:
         # Threads whose parent is in this window are seen through the parent's latest_reply;
         # poll_watched_threads leaves them alone. "0": the whole conversation fits.
         self.window_oldest[(identity, ch)] = window[-1]["ts"] if window and d.get("has_more") else "0"
-        if c["cursor"] is None:
-            # First time this conversation is polled: start from "now", remember thread watermarks.
-            for m in window:
-                if m.get("latest_reply"):
-                    mine = int(m.get("user") == identity or identity in (m.get("reply_users") or []))
-                    self.upsert_watch(identity, ch, m["ts"], m["latest_reply"], mine)
-            latest = window[0]["ts"] if window else store.ts_now()
-            act = float(window[0]["ts"]) if window else 0
-            self.db.execute("UPDATE conv SET cursor=?, last_activity=?, next_poll=? WHERE identity=? AND channel=?",
-                            (latest, act, now + self.cadence(c["hot_until"], identity), identity, ch))
-            return
-        cursor = c["cursor"]
+        cursor = c["cursor"]   # never NULL here: poll_once sets it when the conversation joins the poll set
         new = [m for m in window if m["ts"] > cursor]
         if window and len(new) == len(window) and d.get("has_more"):
             new = await self.all_pages(identity, "conversations.history", channel=ch, oldest=cursor, limit=200)
@@ -871,17 +879,25 @@ class Daemon:
                 self.switch_mode(ident, mode, why, chans)
             self.modes[ident] = (mode, why)
             max_catchup = max(a["max_catchup"] for a in agents)
+            since = min(a["floor_ts"] or "0" for a in agents)
             for ch in chans:
                 if (ident, ch) not in self.polling:
                     floor = f"{time.time() - max_catchup:.6f}"
                     self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? "
                                     "AND cursor IS NOT NULL AND cursor < ?", (floor, ident, ch, floor))
-                    if mode == "history":
-                        self.db.execute("UPDATE conv SET next_poll=0 WHERE identity=? AND channel=?", (ident, ch))
-                    else:   # a sweep or an event says when to read it; start reading from now
+                    # Not listed yet when the agent registered: read it from then, not from its first
+                    # read. That can come minutes later (many conversations, a rate limit, a restart).
+                    # Any other conversation joined just now (someone was added to a user group an
+                    # agent follows): nothing from before, like after `doorbell sub`.
+                    if ident in self.first_listing:
                         self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? AND cursor IS NULL",
-                                        (store.ts_now(), ident, ch))
+                                        (max(since, floor), ident, ch))
+                    elif self.q1("SELECT 1 FROM conv WHERE identity=? AND channel=? AND cursor IS NULL", ident, ch):
+                        self.follow_from_now(ident, [ch])
+                    if mode == "history":   # otherwise a sweep or an event says when to read it
+                        self.db.execute("UPDATE conv SET next_poll=0 WHERE identity=? AND channel=?", (ident, ch))
                 now_set.add((ident, ch))
+            self.first_listing.discard(ident)
             self.polling = {p for p in self.polling if p[0] != ident} | {(ident, ch) for ch in chans}
             if mode != "history" and time.time() >= self.next_sweep.get(ident, 0):
                 await self.run_sweep(ident)
@@ -930,9 +946,11 @@ class Daemon:
                     start = time.time() - max(self.cfg["cadence_warm"], self.budget_interval.get(ident, 0))
                 else:
                     start = time.time()
-                    if self.q1("SELECT 1 FROM conv WHERE identity=? AND cursor IS NOT NULL", ident):
-                        # Read before (by an older version, or history mode before a restart) but
-                        # never swept: read each conversation from its cursor once.
+                    since = min((a["floor_ts"] or "0" for a in self.live_agents(ident)), default="0")
+                    if float(since) < start - self.cfg["sweep_overlap"]:
+                        # Watched for longer than the first sweep looks back (by an older version, in
+                        # history mode, or not at all since registering): read each conversation from
+                        # its cursor once.
                         detect.read_all_from_cursors(self, ident, "first sweep after earlier history polling")
                 self.db.execute("UPDATE detect_state SET sweep_wm=? WHERE identity=?", (start, ident))
             self.db.execute("UPDATE conv SET next_poll=? WHERE identity=? AND hot_until<=?",

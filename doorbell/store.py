@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS conv(
   identity TEXT, channel TEXT, kind TEXT, other_user TEXT, name TEXT,
   cursor TEXT, last_activity REAL DEFAULT 0, next_poll REAL DEFAULT 0,
   PRIMARY KEY(identity, channel));
+CREATE TABLE IF NOT EXISTS convlist(identity TEXT PRIMARY KEY, at REAL);  -- last listing read in full
 CREATE TABLE IF NOT EXISTS thread_watch(
   identity TEXT, channel TEXT, parent_ts TEXT, watermark TEXT, mine INTEGER DEFAULT 0,
   expires REAL, next_poll REAL DEFAULT 0, PRIMARY KEY(identity, channel, parent_ts));
