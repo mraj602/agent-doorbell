@@ -548,12 +548,14 @@ async def op_retry(d, req):
         seqs = req.get("seqs") or []
         rows = d.q("SELECT seq, agent_id FROM items WHERE state IN ('stuck','held') AND seq IN (%s)"
                    % ",".join("?" * len(seqs)), *seqs)
+    merged = []
     for r in rows:
-        d.db.execute("UPDATE items SET state='pending', attempts=0, lease_until=NULL, updated_at=? WHERE seq=?",
-                     (time.time(), r["seq"]))
+        d.db.execute("UPDATE items SET state='pending', attempts=0, lease_until=NULL, updated_at=? "
+                     "WHERE seq=? AND state!='done'", (time.time(), r["seq"]))
         store.audit(d.db, "requeue", seq=r["seq"])
+        merged += d.merge_pending(r["seq"])
         d.wake(r["agent_id"])
-    return {"requeued": len(rows)}
+    return {"requeued": len(rows), **({"merged": merged} if merged else {})}
 
 
 OPS = {"identity_add": op_identity_add, "register": op_register, "deregister": op_deregister,

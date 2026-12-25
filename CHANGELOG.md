@@ -11,6 +11,10 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - `doorbell digest [--since 24h] [--text] [--json]`: what came in, per agent and conversation,
   grouped into waiting for you, held, stuck, queued, answered, handled and ignored, with the
   oldest unanswered item and permalinks. Local and read-only. See `docs/design/digest.md`.
+### Fixed
+
+- Re-queuing a held or stuck item whose conversation or thread got a newer message no longer leaves
+  two pending items: the newer one is merged into the re-queued one (outcome `merged`).
 
 ## [0.5.0] - 2026-12-22
 
