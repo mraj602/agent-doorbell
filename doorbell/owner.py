@@ -93,6 +93,8 @@ def show(dr):
     print(f"\n#{dr['id']} from agent {safe(dr['agent'])}, {safe(dr['to'])}")
     for m in dr["replying_to"]:
         print(textwrap.indent(textwrap.fill(f"{safe(m['user'])}: {safe(m['text'])}", 100), "  > "))
+        if m.get("edited_since"):
+            print("  ! the message above was edited after this draft was written; the draft answers its older text")
     print(textwrap.indent(safe(dr["text"]), "  | "))
     if BROADCAST.search(dr["text"]):
         print("  ! this draft notifies everyone in the channel (@channel, @here or @everyone)")

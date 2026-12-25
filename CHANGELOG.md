@@ -8,6 +8,8 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ### Fixed
 
+- A message is stored and queued in one step. Before, a failed Slack lookup or a stop of the daemon
+  between the two left a message that was never delivered.
 - Thread replies are no longer lost when a later read in the same pass fails (a rate limit or a
   server error), or the daemon stops in the middle of it. The next pass goes on with the threads
   that were not read yet.
@@ -17,6 +19,10 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 - No more lost messages after a long gap or a burst: replies past the first 200 of a thread and
   conversation messages past the first 1000 are now read too, and so are the threads under them.
 - The context of an item in a long thread is the thread's latest messages, not the ones near its start.
+- A message edited after it was queued is shown with its new text (thread replies, and messages
+  still within the conversation's latest page). It is not delivered again. `doorbell review` says so
+  when a message was edited after the draft that answers it. Deleted messages are still shown as they
+  were.
 
 ## [0.5.0] - 2026-12-22
 

@@ -296,6 +296,11 @@ async def render_item(d, a, it):
         if it["thread_key"] != "main":
             thread = await recent_thread(d, ident, ch, it["thread_key"], min(item_ts, default=it["last_ts"]))
             context = list({m["ts"]: m for m in thread if m["ts"] not in item_ts}.values())[-CONTEXT:]
+            # A reply edited after it was fetched is only seen here.
+            for m in thread:
+                d.edited(ident, ch, m)
+            current = {m["ts"]: m for m in thread if m.get("edited")}
+            msgs = [current.get(m["ts"], m) for m in msgs]
         elif msgs:
             r = await d.api(ident, "conversations.history", channel=ch, latest=msgs[0]["ts"], limit=6)
             context = list(reversed([m for m in r.get("messages", []) if m["ts"] not in item_ts]))
