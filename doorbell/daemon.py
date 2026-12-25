@@ -57,6 +57,7 @@ class Daemon:
         self.last_usergroups = {}
         self.last_userlist = {}
         self.polling = set()       # (identity, channel) currently in the poll set
+        self.first_listing = set()   # identities listed for the first time, not polled since
         self.started = time.time()
         self.api_total = 0
         self.thread_slot = {}      # identity -> when the next rotating (older) thread may be read
@@ -371,6 +372,8 @@ class Daemon:
                 "INSERT INTO conv(identity, channel, kind, other_user, name, cursor) VALUES(?,?,?,?,?,?) "
                 "ON CONFLICT(identity, channel) DO UPDATE SET name=excluded.name",
                 (identity, c["id"], kind, c.get("user"), c.get("name"), new_cursor))
+        if first:
+            self.first_listing.add(identity)
         self.db.execute("INSERT OR REPLACE INTO convlist VALUES(?,?)", (identity, started))
 
     async def poll_set(self, identity, agents):
@@ -871,11 +874,15 @@ class Daemon:
                                     "AND cursor IS NOT NULL AND cursor < ?", (floor, ident, ch, floor))
                     # Not listed yet when the agent registered: read it from then, not from its first
                     # read. That can come minutes later (many conversations, a rate limit, a restart).
+                    # Any other conversation joined just now (someone was added to a user group an
+                    # agent follows): nothing from before, like after `doorbell sub`.
+                    start = max(since, floor) if ident in self.first_listing else store.ts_now()
                     self.db.execute("UPDATE conv SET cursor=? WHERE identity=? AND channel=? AND cursor IS NULL",
-                                    (max(since, floor), ident, ch))
+                                    (start, ident, ch))
                     if mode == "history":   # otherwise a sweep or an event says when to read it
                         self.db.execute("UPDATE conv SET next_poll=0 WHERE identity=? AND channel=?", (ident, ch))
                 now_set.add((ident, ch))
+            self.first_listing.discard(ident)
             self.polling = {p for p in self.polling if p[0] != ident} | {(ident, ch) for ch in chans}
             if mode != "history" and time.time() >= self.next_sweep.get(ident, 0):
                 await self.run_sweep(ident)

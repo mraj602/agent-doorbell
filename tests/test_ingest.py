@@ -189,6 +189,21 @@ def test_a_channel_followed_later_is_read_from_then(slack, how):
     assert queued(d) == ["after"]
 
 
+def test_old_dms_of_someone_who_joins_a_followed_group_are_not_delivered(slack):
+    d, mock = slack
+    u, v = mock.add_user("u"), mock.add_user("v")
+    group, dm = mock.add_usergroup("team", [u]), mock.add_dm(v)
+    d.cfg["usergroups_every"] = 0
+    register(d, dms="followed", usergroups=[group])
+    asyncio.run(d.poll_once())
+    clock_past(mock.post(dm, "before joining", user=v))
+    mock.usergroups[group]["users"].append(v)
+    asyncio.run(d.poll_once())
+    mock.post(dm, "after", user=v)
+    asyncio.run(d.poll_once())
+    assert queued(d) == ["after"]
+
+
 def test_an_agent_registered_while_locked_misses_nothing_when_another_one_follows(slack):
     d, mock = slack
     u, ch = mock.add_user("u"), mock.add_channel("c")
