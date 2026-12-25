@@ -8,6 +8,9 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ### Fixed
 
+- A command no longer crashes when it prints a name or path that the console's code page can't
+  show (Windows, with the output redirected or captured by an agent): the character is printed as
+  an escape such as `\u0434`.
 - `config.yaml`, `.doorbell-agent`, the files `init-agent` writes and the service files are UTF-8
   on every system. On Windows they used the system code page: a non-Latin `send_footer` was
   garbled or stopped Doorbell from starting, and `init-agent --owner` with such a name crashed.

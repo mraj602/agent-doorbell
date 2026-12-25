@@ -311,6 +311,10 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    # A character the console's code page can't show is printed as an escape, not a crash.
+    # (stdout is None under pythonw.exe, and needn't be a real stream when embedded.)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     args = parse_args(argv)
     try:
         run(args)
