@@ -345,7 +345,7 @@ def run(args):
         return service(args.action, args.dispatch, args.dir, strip_dashes(args.command),
                        handoff=args.handoff, handoff_ok=args.handoff_ok, ack_on_handoff=args.ack_on_handoff)
     if c == "identity":
-        return out(call("identity_add", token_file=args.token_file))
+        return out(call("identity_add", token_file=str(Path(args.token_file).expanduser().resolve())))
     if c == "login":
         return login(args)
     if c == "logout":

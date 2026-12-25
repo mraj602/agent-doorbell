@@ -6,6 +6,11 @@ All notable changes to Agent Doorbell are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `doorbell identity add --token-file` with a relative path works from any folder. The path was
+  looked up in the folder of the running service, and stored as given.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
