@@ -122,3 +122,12 @@ def test_an_outcome_in_free_words_is_no_way_around_text(box):
 def test_odd_durations_never_end_in_a_traceback(env, since, code):
     r = env.cli("digest", "--since", since, check=False)
     assert r.returncode == code and "Traceback" not in r.stderr
+
+
+def test_a_merged_item_is_not_listed_as_handled(box):
+    held = box.item("first")[0]
+    box.env.call("ack", name=box.name, seqs=[held], outcome="held")
+    newer = box.item("second")[0]
+    assert box.env.call("retry", seqs=[held])["merged"] == [newer]
+    res = box.get()
+    assert box.statuses(res) == {held: "queued"} and res["totals"]["handled"] == 0

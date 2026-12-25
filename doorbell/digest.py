@@ -73,7 +73,7 @@ def collect(d, since, text=False):
         team_url = (team["team_url"] if team else None) or ""
         convs = {}
         for it in d.q("SELECT * FROM items WHERE agent_id=? AND (state!='done' OR CAST(last_ts AS REAL)>=?) "
-                      "ORDER BY seq", a["id"], lo):
+                      "AND coalesce(outcome, '')!='merged' ORDER BY seq", a["id"], lo):
             stamps = stamps_of.get(it["seq"], [])
             first = stamps[0] if stamps else it["last_ts"]
             group = group_of(d, a, it, stamps)

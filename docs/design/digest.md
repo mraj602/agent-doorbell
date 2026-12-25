@@ -28,6 +28,8 @@ plus the closed items whose latest message arrived within `--since` (default `24
 | `handled` | Closed with `handled`, the default of `ack`, or with a word of your own that an earlier version accepted | no |
 | `ignored` | Closed with `ignored` | no |
 
+An item that `requeue` merged into an older one isn't listed: its messages are in that one.
+
 The **oldest unanswered item** is the one, in the four unanswered groups, whose first message
 is oldest.
 
