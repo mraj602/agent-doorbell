@@ -404,6 +404,23 @@ class Daemon:
             "mine=max(mine, excluded.mine), expires=excluded.expires",
             (identity, ch, parent_ts, watermark, mine, exp, time.time() + self.cfg["thread_watch_every"]))
 
+    async def all_pages(self, identity, method, **params):
+        """Every message of a history or replies read: the cursor moves past what was read, so a
+        page left unread would be lost for good. Once under way, a rate limit is waited out (the
+        next call sleeps) instead of starting over."""
+        out, cursor = [], None
+        while True:
+            try:
+                r = await self.api(identity, method, cursor=cursor, **params)
+            except RateLimited:
+                if cursor is None:
+                    raise
+                continue
+            out += r.get("messages", [])
+            cursor = (r.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                return out
+
     async def poll_conv(self, identity, ch):
         c = self.q1("SELECT * FROM conv WHERE identity=? AND channel=?", identity, ch)
         d = await self.api(identity, "conversations.history", channel=ch, limit=self.cfg["history_page"])
@@ -426,31 +443,43 @@ class Daemon:
         cursor = c["cursor"]
         new = [m for m in window if m["ts"] > cursor]
         if window and len(new) == len(window) and d.get("has_more"):
-            new, page_cursor = [], None
-            for _ in range(5):
-                p = await self.api(identity, "conversations.history", channel=ch, oldest=cursor,
-                                   limit=200, cursor=page_cursor)
-                new += p.get("messages", [])
-                page_cursor = (p.get("response_metadata") or {}).get("next_cursor")
-                if not page_cursor:
-                    break
-        replies = []
-        for m in window:
+            new = await self.all_pages(identity, "conversations.history", channel=ch, oldest=cursor, limit=200)
+        threads = []
+        # Also the parents a backlog brought that are already outside the window: nobody else reads them.
+        older = [m for m in new if window and m["ts"] < window[-1]["ts"]]
+        for m in window + older:
             lr = m.get("latest_reply")
             if not lr:
                 continue
             w = self.q1("SELECT watermark FROM thread_watch WHERE identity=? AND channel=? AND parent_ts=?",
                         identity, ch, m["ts"])
             wm = w["watermark"] if w and w["watermark"] else (m["ts"] if m["ts"] > cursor else cursor)
-            if lr > wm:
-                r = await self.api(identity, "conversations.replies", channel=ch, ts=m["ts"], oldest=wm, limit=200)
-                replies += [x for x in r.get("messages", []) if x["ts"] > wm and x["ts"] != m["ts"]]
             mine = int(m.get("user") == identity or identity in (m.get("reply_users") or []))
-            self.upsert_watch(identity, ch, m["ts"], lr, mine)
+            self.upsert_watch(identity, ch, m["ts"], wm, mine)
             self.db.execute("UPDATE thread_watch SET next_poll=max(next_poll, ?) WHERE identity=? AND channel=? "
                             "AND parent_ts=?", (now + self.cfg["thread_watch_every"], identity, ch, m["ts"]))
-        for m in sorted(new + replies, key=lambda m: m["ts"]):
+            if lr > wm:
+                threads.append((m["ts"], wm, lr))
+        for m in sorted(new, key=lambda m: m["ts"]):
             await self.ingest(identity, ch, m)
+        # One thread at a time: its watermark moves to latest_reply only after its replies are stored, so
+        # none are lost when a later read fails or the daemon stops here. And what was read stays
+        # read: under a low rate limit each pass gets further instead of starting over.
+        replies = []
+        for parent, wm, lr in threads:
+            try:
+                got = await self.all_pages(identity, "conversations.replies", channel=ch, ts=parent, oldest=wm,
+                                           limit=200)
+            except Exception as e:   # this thread only: its watermark stays, poll_watched_threads tries it again
+                later = self.read_failed(e, identity, ch, parent)
+                self.db.execute("UPDATE thread_watch SET next_poll=?, hot_until=? WHERE identity=? AND channel=? "
+                                "AND parent_ts=?", (later, later + self.cfg["hot_for"], identity, ch, parent))
+                continue
+            got = sorted((x for x in got if x["ts"] > wm and x["ts"] != parent), key=lambda m: m["ts"])
+            for m in got:
+                await self.ingest(identity, ch, m)
+            self.upsert_watch(identity, ch, parent, lr)
+            replies += got
         hot_until = c["hot_until"] or 0
         if new or replies:
             newest = max(m["ts"] for m in new + replies)
@@ -493,8 +522,8 @@ class Daemon:
             if w["channel"] not in chans and not (w["hot_until"] or 0) > now:
                 continue
             try:
-                r = await self.api(identity, "conversations.replies", channel=w["channel"], ts=w["parent_ts"],
-                                   oldest=w["watermark"] or w["parent_ts"], limit=200)
+                got = await self.all_pages(identity, "conversations.replies", channel=w["channel"],
+                                           ts=w["parent_ts"], oldest=w["watermark"] or w["parent_ts"], limit=200)
             except Exception as e:
                 later = self.read_failed(e, identity, w["channel"], w["parent_ts"])
                 if isinstance(e, SlackError) and e.error == "thread_not_found":   # deleted: stop watching it
@@ -504,7 +533,7 @@ class Daemon:
                     self.db.execute("UPDATE thread_watch SET next_poll=? WHERE identity=? AND channel=? "
                                     "AND parent_ts=?", (later, identity, w["channel"], w["parent_ts"]))
                 continue
-            new = [x for x in r.get("messages", []) if x["ts"] > (w["watermark"] or w["parent_ts"])
+            new = [x for x in got if x["ts"] > (w["watermark"] or w["parent_ts"])
                    and x["ts"] != w["parent_ts"]]
             for m in sorted(new, key=lambda m: m["ts"]):
                 await self.ingest(identity, w["channel"], m)
