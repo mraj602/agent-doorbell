@@ -182,7 +182,7 @@ def first_batch(name, items, ack):
 def hand_off(name, handoff, folder, env, timeout, ok, ack=False, retry=HANDOFF_RETRY):
     """Claim only the new items and pipe them to the handoff command.
     Returns (outcome, seqs): "handed", "empty" (nothing new), "unreachable" (an exit code in
-    `retry`), "later" (one in HANDOFF_LATER, not about the text itself) or "failed"."""
+    `retry`), "later" (one in HANDOFF_LATER) or "failed" (any other, or the text itself was refused)."""
     try:
         items = cli.call("inbox", name=name, claim=True, only_new=True, limit=MAX_HANDOFF_ITEMS)["items"]
     except cli.DaemonDown:
@@ -216,8 +216,9 @@ def hand_off(name, handoff, folder, env, timeout, ok, ack=False, retry=HANDOFF_R
     hint = NO_HOLDER_HINT if NO_HOLDER.search(said) else ""
     log(f"handoff failed for {seqs} (exit {rc}){': ' + said if said else ''}{hint}")
     report_handoff(name, False, f"exit {rc}" + (f": {said}" if said else ""))
-    later = rc in HANDOFF_LATER and not REFUSED_TEXT.search(said)
-    return ("unreachable" if rc in retry else "later" if later else "failed"), seqs
+    if REFUSED_TEXT.search(said):   # also when --handoff-retry lists the code: waiting can't help
+        return "failed", seqs
+    return ("unreachable" if rc in retry else "later" if rc in HANDOFF_LATER else "failed"), seqs
 
 
 def dispatch(name, command, folder, timeout, once=False, handoff=None, handoff_ok=(0, 8),

@@ -579,3 +579,13 @@ def test_refused_for_now_is_bounded(monkeypatch, tmp_path):
         runner.dispatch("a", [], str(tmp_path), 10, handoff="x")
     # given back three times; after that the claim stands, so it counts towards `stuck`
     assert len(released) == 3 and sleeps == [30, 60, 120]
+
+
+
+
+def test_a_refused_text_counts_also_when_its_code_is_in_handoff_retry(monkeypatch, tmp_path):
+    from doorbell import runner
+    monkeypatch.setattr(runner.cli, "call", lambda op, **kw: {"items": [{"seq": 1, "messages": []}]})
+    for said, outcome in (("not delivered: the text looks like it holds a secret", "failed"), ("paused", "unreachable")):
+        cmd = f'"{sys.executable}" -c "print({said!r}); raise SystemExit(5)"'
+        assert runner.hand_off("a", cmd, str(tmp_path), None, 30, (0,), retry=(3, 5)) == (outcome, [1])
