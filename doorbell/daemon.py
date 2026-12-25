@@ -884,7 +884,25 @@ class Daemon:
             for k in times:
                 times[k] -= back
         self.calls = deque(t - back for t in self.calls)
+        self.marks_back(back)
         store.audit(self.db, "clock_set_back", seconds=round(back))
+
+    def marks_back(self, back):
+        """"Read from here" marks taken from a clock that was ahead (registered, followed, listed or
+        swept then) lie in the future now: what arrives before them would be skipped for good. Not
+        when Slack's own timestamps are ahead of the new clock: then the old one was right."""
+        now = time.time()
+        newest = self.q1("SELECT max(ts) t FROM messages")["t"]
+        if newest and float(newest) > now + 30:
+            return
+        for table, col in (("agents", "floor_ts"), ("agents", "last_acked_ts"), ("conv", "cursor"),
+                           ("thread_watch", "watermark")):
+            self.db.execute(f"UPDATE {table} SET {col}=printf('%.6f', CAST({col} AS REAL)-?) "
+                            f"WHERE CAST({col} AS REAL)>?", (back, now))
+        for table, col in (("convlist", "at"), ("detect_state", "sweep_wm")):
+            self.db.execute(f"UPDATE {table} SET {col}={col}-? WHERE {col}>?", (back, now))
+        self.followed_at = {k: f"{float(t) - back:.6f}" if float(t) > now else t for k, t in self.followed_at.items()}
+        self.swept = {k: t - back if t > now else t for k, t in self.swept.items()}
 
     async def poll_once(self):
         live = self.live_agents()
