@@ -519,3 +519,73 @@ def test_unreachable_handoff_is_retried_with_a_growing_pause(monkeypatch, tmp_pa
     with pytest.raises(Stop):
         runner.dispatch("a", [], str(tmp_path), 10, handoff="x")
     assert sleeps == [30, 60, 120, 240, 300, 300]
+
+
+@pytest.mark.parametrize("code", [5, 6])
+def test_a_refused_for_now_handoff_does_not_use_up_attempts(env, alice, tmp_path, code):
+    dm = env.mock.add_dm(alice)
+    name = env.register({"dms": "all"})
+    env.mock.post(dm, "while paused", user=alice)
+    env.wait_items(name)
+    cmd, _ = receiver(tmp_path, code=code)
+    for _ in range(3):   # more than max_attempts
+        r = env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff", cmd, check=False)
+        assert r.returncode == 1 and "stays queued" in r.stdout
+        [item] = env.items(name)
+        assert item["state"] == "pending" and item["attempt"] == 0
+
+
+@pytest.mark.parametrize("said", ["the text looks like it holds a private key. Remove it and send again only if the user asks.",
+                                  "the text is 70000 bytes; the limit is 65536"])
+def test_a_refused_text_does_not_hold_up_newer_messages(make_env, tmp_path, said):
+    from conftest import until
+    env = make_env(config={"lease": 300})
+    env.add_identity()
+    alice, bob = env.mock.add_user("alice"), env.mock.add_user("bob")
+    dms = env.mock.add_dm(alice), env.mock.add_dm(bob)
+    name = env.register({"dms": "all"})
+    for dm in dms:
+        until(lambda: env.db().execute("SELECT 1 FROM conv WHERE channel=? AND cursor IS NOT NULL",
+                                       (dm,)).fetchone(), 15, "first read")
+    env.mock.post(dms[0], "-----BEGIN", user=alice)
+    env.wait_items(name)
+    (tmp_path / "wy.py").write_text(f"import sys\nsys.stdin.read()\nprint({'not delivered: ' + said!r})\nsys.exit(6)\n")
+    env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff",
+            f'"{sys.executable}" "{tmp_path / "wy.py"}"', check=False)
+    [bad] = env.items(name)   # claimed until its lease ends, and the try counted
+    assert bad["state"] == "claimed" and bad["attempt"] == 1
+    env.mock.post(dms[1], "newer", user=bob)
+    env.wait_items(name, n=2)
+    cmd, out = receiver(tmp_path)
+    env.cli("dispatch", "--name", name, "--dir", tmp_path, "--once", "--handoff", cmd)
+    assert lines(out) == [[["newer"]]]
+
+
+def test_refused_for_now_is_bounded(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "wait", lambda name, new_only=False: {"pending": 1, "unresolved": 0})
+    monkeypatch.setattr(runner, "ensure_registered", lambda name, folder: None)
+    monkeypatch.setattr(runner, "MAX_HANDOFF_LATER", 3)
+    calls, released, sleeps = [], [], []
+
+    def hand_off(*a):
+        calls.append(1)
+        if len(calls) > 6:
+            raise Stop
+        return "later", [1]
+    monkeypatch.setattr(runner, "hand_off", hand_off)
+    monkeypatch.setattr(runner, "release", lambda name, seqs: released.append(1) or True)
+    monkeypatch.setattr(runner.time, "sleep", sleeps.append)
+    with pytest.raises(Stop):
+        runner.dispatch("a", [], str(tmp_path), 10, handoff="x")
+    # given back three times; after that the claim stands, so it counts towards `stuck`
+    assert len(released) == 3 and sleeps == [30, 60, 120]
+
+
+
+
+def test_a_refused_text_counts_also_when_its_code_is_in_handoff_retry(monkeypatch, tmp_path):
+    from doorbell import runner
+    monkeypatch.setattr(runner.cli, "call", lambda op, **kw: {"items": [{"seq": 1, "messages": []}]})
+    for said, outcome in (("not delivered: the text looks like it holds a secret", "failed"), ("paused", "unreachable")):
+        cmd = f'"{sys.executable}" -c "print({said!r}); raise SystemExit(5)"'
+        assert runner.hand_off("a", cmd, str(tmp_path), None, 30, (0,), retry=(3, 5)) == (outcome, [1])

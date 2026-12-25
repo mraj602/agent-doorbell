@@ -496,7 +496,12 @@ doorbell dispatch --name main --dir ~/doorbell-agents/main \
   returns when nobody holds the tag, it can't send from here, or the message isn't delivered or
   the hub is unreachable) puts the batch back in the queue without counting an attempt,
   and the dispatcher tries again after 30 s, doubling to 5 minutes. So an outage doesn't make
-  items `stuck`. After any other code the batch waits for its lease and is handed off again.
+  items `stuck`. Exit codes 5 and 6 (`wy peers send`: paused or stopped by the loop guard, over a
+  rate limit) are retried the same way, but only 24 times in a row (about 100 minutes): the same
+  codes cover refusals that don't pass by themselves, so after that each try counts as an attempt
+  and the items end up `stuck`. When `wy` refuses the text itself (it looks like it holds a secret,
+  or is too big), and after any other code, the batch waits for its lease and is handed off again;
+  newer messages go ahead meanwhile.
 - Each batch is handed off once. It stays claimed until it is resolved: your reply shows up in
   Slack, or the receiving agent runs `doorbell ack` (only possible on the same machine). An
   unresolved batch comes back after `lease` (15 minutes) and is handed off again, up to
